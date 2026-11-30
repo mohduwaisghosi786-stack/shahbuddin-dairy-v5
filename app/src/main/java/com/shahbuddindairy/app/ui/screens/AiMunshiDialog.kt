@@ -62,47 +62,17 @@ fun AiMunshiDialog(
     var selectedCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
     var isListening by remember { mutableStateOf(false) }
     var isAiProcessing by remember { mutableStateOf(false) }
-    var isServerOnline by remember { mutableStateOf<Boolean?>(null) }
+    var isServerOnline by remember { mutableStateOf<Boolean?>(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
 
-    // Check private server connectivity on launch
-    LaunchedEffect(Unit) {
-        isServerOnline = aiClient.checkHealth()
-    }
-
-    // Function to trigger parsing (Immediate Local Heuristic + Async Private AI)
+    // 100% Offline Smart Local Parser (Zero-latency, no external AI model calls)
     fun processDairyText(text: String) {
         val trimmed = text.trim()
         if (trimmed.isBlank()) return
-
-        // 1. Immediate deterministic local parse (Zero lag)
         val localCmd = DairyAiMunshiEngine.parseInput(trimmed, customers)
         parsedCommand = localCmd
         if (localCmd.matchedCustomer != null) {
             selectedCustomer = localCmd.matchedCustomer
-        }
-
-        // 2. If private AI is enabled, enhance asynchronously with Debian 13 LLM
-        if (aiClient.isAiEnabled) {
-            coroutineScope.launch {
-                isAiProcessing = true
-                val result = aiClient.parseDairyInstruction(trimmed, customers)
-                isAiProcessing = false
-                when (result) {
-                    is AiParseResult.Success -> {
-                        isServerOnline = true
-                        parsedCommand = result.command
-                        if (result.command.matchedCustomer != null) {
-                            selectedCustomer = result.command.matchedCustomer
-                        }
-                    }
-                    is AiParseResult.Fallback -> {
-                        if (result.reason.contains("ऑफ़लाइन") || result.reason.contains("HTTP")) {
-                            isServerOnline = false
-                        }
-                    }
-                }
-            }
         }
     }
 

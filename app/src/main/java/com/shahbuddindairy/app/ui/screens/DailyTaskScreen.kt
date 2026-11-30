@@ -56,10 +56,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.shahbuddindairy.app.ai.AiParseResult
 import com.shahbuddindairy.app.ai.DairyAiMunshiCommand
 import com.shahbuddindairy.app.ai.DairyAiService
-import com.shahbuddindairy.app.ai.PrivateAiApiClient
 import com.shahbuddindairy.app.ai.RunnerVoiceAction
 import com.shahbuddindairy.app.ai.VoiceFeedbackManager
 import com.shahbuddindairy.app.data.model.CustomerEntity
@@ -79,11 +77,11 @@ import com.shahbuddindairy.app.ui.screens.runner.FaceToFaceReminderDialog
 import com.shahbuddindairy.app.ui.screens.runner.NagaReasonDialog
 import com.shahbuddindairy.app.ui.screens.runner.OverrideBillDialog
 import com.shahbuddindairy.app.ui.screens.runner.PbsManagerDialog
+import com.shahbuddindairy.app.ui.screens.runner.QuickDuePaymentDialog
 import com.shahbuddindairy.app.ui.screens.runner.QuickJumpKeypadDialog
 import com.shahbuddindairy.app.ui.screens.runner.ReconcileDueDialog
 import com.shahbuddindairy.app.ui.screens.runner.Runner2DFastScrubber
 import com.shahbuddindairy.app.ui.screens.runner.RunnerCompactListView
-import com.shahbuddindairy.app.ui.screens.runner.RunnerDueQrDialog
 import com.shahbuddindairy.app.ui.screens.runner.RunnerFilterAndVoiceBar
 import com.shahbuddindairy.app.ui.screens.runner.RunnerGuidelineDialog
 import com.shahbuddindairy.app.ui.screens.runner.RunnerInventoryAndForecastStrip
@@ -147,7 +145,7 @@ fun DailyTaskScreen(
     }
 
     var runnerMoreCustomerItem by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
-    var runnerQrCustomerItem by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
+    var quickDuePaymentCustomer by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
     var runnerReceiptCustomerItem by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
     var editingDueCustomer by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
     var editingAdvanceCustomer by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
@@ -167,7 +165,6 @@ fun DailyTaskScreen(
     var showNagaReasonCustomer by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
     var scrubbingCustomerItem by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
 
-    var isVoiceProcessing by remember { mutableStateOf(false) }
     var voiceFeedbackBanner by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(deliveredAnimCustomer) {
@@ -199,12 +196,7 @@ fun DailyTaskScreen(
     }
 
     val voiceManager = remember { VoiceFeedbackManager.getInstance(context) }
-    val aiClient = remember { PrivateAiApiClient(context) }
     val hybridAiService = remember { DairyAiService(context) }
-    var aiPingLatency by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(Unit) {
-        aiPingLatency = aiClient.checkPingLatency()
-    }
 
     val cards = uiState.customerCards
     val currentItem = remember(cards, activeCustomerId) {
@@ -301,7 +293,6 @@ fun DailyTaskScreen(
         if (cmd.matchedCustomer == null && currentItem != null && !cmd.isNaga && !cmd.isQuickPaymentOnly) {
             cmd.liters?.let { viewModel.onQuantityChanged(targetCust.id, "%.2f".format(Locale.US, it)) }
             cmd.cash?.let { viewModel.onCashChanged(targetCust.id, "%.0f".format(Locale.US, it)) }
-            cmd.onlineCash?.let { viewModel.onOnlineCashChanged(targetCust.id, "%.0f".format(Locale.US, it)) }
             voiceFeedbackBanner = "✨ ${targetCust.name}: ${cmd.explanationHindi.replace('\n', ' ')}"
         } else {
             viewModel.executeAiMunshiCommand(cmd.copy(matchedCustomer = targetCust), onSuccess = {
@@ -322,18 +313,6 @@ fun DailyTaskScreen(
             if (!spoken.isNullOrBlank()) {
                 val fastCmd = hybridAiService.parseLocalFast(spoken, uiState.allActiveCustomers, currentItem?.customer)
                 applyVoiceCommand(fastCmd)
-
-                // Optional Hybrid Tailscale Qwen2.5-3B refinement if local confidence is low
-                if (aiClient.isAiEnabled && fastCmd.confidence < 0.75f && fastCmd.voiceAction == RunnerVoiceAction.NONE) {
-                    isVoiceProcessing = true
-                    coroutineScope.launch {
-                        val hybrid = hybridAiService.parseHybridCommand(spoken, uiState.allActiveCustomers, currentItem?.customer)
-                        isVoiceProcessing = false
-                        if (hybrid is AiParseResult.Success) {
-                            applyVoiceCommand(hybrid.command)
-                        }
-                    }
-                }
             }
         }
     }
@@ -346,7 +325,7 @@ fun DailyTaskScreen(
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "बोलें: '2.5 लीटर', '100 ऑनलाइन', 'चुकता', 'अगला', या 'रमेश 2 लीटर'")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "बोलें: '2.5 लीटर', '100 नकद', 'चुकता', 'अगला', या 'रमेश 2 लीटर'")
         }
         try {
             inlineVoiceLauncher.launch(intent)
@@ -358,12 +337,11 @@ fun DailyTaskScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(colorScheme.background)
+            .background(Color(0xFFE2E8F0))
     ) {
         RunnerTopHeader(
             selectedDate = uiState.selectedDate,
             currentTimeStr = currentTimeStr,
-            aiPingLatency = aiPingLatency,
             isCompactListMode = isCompactListMode,
             onNavigateBack = onNavigateBack,
             onPrevDay = { viewModel.onPreviousDay() },
@@ -391,7 +369,6 @@ fun DailyTaskScreen(
             canNext = currentIndex < cards.size - 1,
             autoNextEnabled = autoNextEnabled,
             showSearchBar = showSearchBar,
-            isVoiceProcessing = isVoiceProcessing,
             voiceFeedbackBanner = voiceFeedbackBanner,
             onPrevClick = {
                 if (currentIndex > 0) {
@@ -450,6 +427,12 @@ fun DailyTaskScreen(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     viewModel.undoLastDeliveryAction(item.customer.id)
                 },
+                onAdjustMilkDelta = { item, delta ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    val curLiters = item.currentMilkInput.toDoubleOrNull() ?: item.customer.defaultLiters
+                    viewModel.adjustMilkDelta(item.customer.id, curLiters, delta)
+                },
+                onEditCustomer = { item -> editingMasterCustomer = item.customer },
                 onCall = { item ->
                     if (item.customer.phone.isNotBlank()) {
                         context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${item.customer.phone}")))
@@ -490,9 +473,7 @@ fun DailyTaskScreen(
                         },
                         onQuantityChanged = { q -> viewModel.onQuantityChanged(currentItem.customer.id, q) },
                         onCashChanged = { c -> viewModel.onCashChanged(currentItem.customer.id, c) },
-                        onOnlineCashChanged = { o -> viewModel.onOnlineCashChanged(currentItem.customer.id, o) },
-                        onSplitHalfClicked = { bill -> viewModel.applySplitHalfPayment(currentItem.customer.id, bill) },
-                        onFullOnlineClicked = { amt -> viewModel.applyFullOnlinePayment(currentItem.customer.id, amt) },
+                        onAddCashDelta = { curCash, delta -> viewModel.addCashDelta(currentItem.customer.id, curCash, delta) },
                         onUseSuggestedMilk = { suggestedLiters ->
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             viewModel.useSuggestedMilk(currentItem.customer.id, suggestedLiters)
@@ -532,10 +513,9 @@ fun DailyTaskScreen(
                             val rate = currentItem.applicableRate
                             val bill = CalculationEngine.round2(lit * rate)
                             val cash = currentItem.currentCashInput.toDoubleOrNull() ?: 0.0
-                            val online = currentItem.currentOnlineInput.toDoubleOrNull() ?: 0.0
                             val pbs = if (currentItem.prevDue > 0) currentItem.prevDue else 0.0
                             val adv = if (currentItem.prevDue < 0) -currentItem.prevDue else 0.0
-                            val netDue = CalculationEngine.round2((bill + pbs) - (cash + online + adv))
+                            val netDue = CalculationEngine.round2((bill + pbs) - (cash + adv))
                             WhatsAppReportManager.sendDeliveryReceipt(
                                 context = context,
                                 customerPhone = currentItem.customer.phone,
@@ -547,7 +527,7 @@ fun DailyTaskScreen(
                                 todayBill = bill,
                                 cashPaid = cash,
                                 totalRemainingDue = netDue,
-                                onlinePaid = online
+                                onlinePaid = 0.0
                             )
                         },
                         onAlternateClicked = {
@@ -568,13 +548,14 @@ fun DailyTaskScreen(
                             }
                         },
                         onNotesClicked = { customerForNotes = Pair(currentItem.customer.id, currentItem.customer.name) },
+                        onQuickDuePaymentClicked = { quickDuePaymentCustomer = currentItem },
+                        onEditCustomerClicked = { cust -> editingMasterCustomer = cust },
                         onBillEditClicked = { overridingBillCustomer = currentItem },
                         onDueEditClicked = { editingDueCustomer = currentItem },
                         onAdvanceEditClicked = { editingAdvanceCustomer = currentItem },
                         onMoreClicked = { runnerMoreCustomerItem = currentItem },
                         onAiNoteClicked = { aiDeliveryNoteCustomer = currentItem },
-                        onPoliteReminderClicked = { faceToFaceReminderCustomer = currentItem },
-                        onQrClicked = { runnerQrCustomerItem = currentItem }
+                        onPoliteReminderClicked = { faceToFaceReminderCustomer = currentItem }
                     )
 
                     if (deliveredAnimCustomer != null) {
@@ -739,13 +720,12 @@ fun DailyTaskScreen(
             item = item,
             onDismiss = { runnerMoreCustomerItem = null },
             onOpenKhata = { onNavigateToCustomerKhata(item.customer.id) },
-            onOpenQr = { runnerQrCustomerItem = item },
+            onQuickDuePayment = { quickDuePaymentCustomer = item },
             onOpenReceipt = { runnerReceiptCustomerItem = item },
             onOpenNotes = { customerForNotes = Pair(item.customer.id, item.customer.name) },
             onOpenWhatsApp = {
                 val lit = item.currentMilkInput.toDoubleOrNull() ?: item.customer.defaultLiters
                 val cash = item.currentCashInput.toDoubleOrNull() ?: 0.0
-                val online = item.currentOnlineInput.toDoubleOrNull() ?: 0.0
                 WhatsAppReportManager.sendDeliveryReceipt(
                     context = context,
                     customerPhone = item.customer.phone,
@@ -757,7 +737,7 @@ fun DailyTaskScreen(
                     todayBill = item.todayBill,
                     cashPaid = cash,
                     totalRemainingDue = item.remainingDue,
-                    onlinePaid = online
+                    onlinePaid = 0.0
                 )
             },
             onEditMaster = { editingMasterCustomer = item.customer },
@@ -766,10 +746,27 @@ fun DailyTaskScreen(
         )
     }
 
+    quickDuePaymentCustomer?.let { item ->
+        QuickDuePaymentDialog(
+            item = item,
+            onDismiss = { quickDuePaymentCustomer = null },
+            onConfirmPayment = { amount, note ->
+                viewModel.recordOneTapPayment(
+                    customerId = item.customer.id,
+                    amount = amount,
+                    mode = "Cash",
+                    note = note
+                ) {
+                    quickDuePaymentCustomer = null
+                    Toast.makeText(context, "₹%.0f बकाया जमा दर्ज ✓".format(amount), Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
     aiDeliveryNoteCustomer?.let { item ->
         AiDeliveryNoteDialog(
             item = item,
-            aiClient = aiClient,
             onDismiss = { aiDeliveryNoteCustomer = null },
             onSaveNote = { content ->
                 viewModel.saveCustomerNote(item.customer.id, content, isPinned = true) { aiDeliveryNoteCustomer = null }
@@ -780,7 +777,6 @@ fun DailyTaskScreen(
     aiCustomerCleanCustomer?.let { item ->
         AiCustomerCleanDialog(
             item = item,
-            aiClient = aiClient,
             onDismiss = { aiCustomerCleanCustomer = null },
             onSave = { cName, cMohalla, finalLandmark ->
                 viewModel.updateCustomerMaster(item.customer.copy(name = cName, mohalla = cMohalla, landmark = finalLandmark)) {
@@ -794,15 +790,11 @@ fun DailyTaskScreen(
         FaceToFaceReminderDialog(item = item, voiceManager = voiceManager, onDismiss = { faceToFaceReminderCustomer = null })
     }
 
-    runnerQrCustomerItem?.let { item ->
-        RunnerDueQrDialog(item = item, upiId = "9897259461@upi", payeeName = "Shahbuddin Dairy", onDismiss = { runnerQrCustomerItem = null })
-    }
-
     runnerReceiptCustomerItem?.let { item ->
         RunnerReceiptShareDialog(
             item = item,
             selectedDate = uiState.selectedDate,
-            upiId = "9897259461@upi",
+            upiId = "",
             dairyPhone = "9897259461",
             onDismiss = { runnerReceiptCustomerItem = null }
         )
@@ -876,7 +868,7 @@ fun DailyTaskScreen(
                     context = context,
                     dateStr = CalculationEngine.formatDateDisplay(uiState.selectedDate),
                     totalMilkLiters = uiState.totalMilk,
-                    totalCashCollected = uiState.totalCashCollected,
+                    totalCashCollected = CalculationEngine.round2(uiState.totalCashCollected + uiState.todaySeparateDuePayments),
                     completedDeliveries = uiState.completedCount,
                     totalCustomers = uiState.allActiveCustomers.size,
                     nagaCount = uiState.nagaCount,
@@ -899,6 +891,22 @@ fun DailyTaskScreen(
                         Toast.makeText(context, pdfRes.message, Toast.LENGTH_SHORT).show()
                     }
                 }
+            },
+            onCallCustomer = { dueItem ->
+                if (dueItem.customer.phone.isNotBlank()) {
+                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${dueItem.customer.phone}")))
+                } else {
+                    Toast.makeText(context, "फ़ोन नंबर सेव नहीं है", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onWhatsAppCustomer = { dueItem ->
+                WhatsAppReportManager.sendGentleDueReminder(
+                    context = context,
+                    customerPhone = dueItem.customer.phone,
+                    customerName = dueItem.customer.name,
+                    dueAmount = dueItem.remainingDue,
+                    upiId = null
+                )
             }
         )
     }

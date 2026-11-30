@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
@@ -133,6 +134,29 @@ fun SmartMilkInventoryDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (uiState.isAutoStockCalculated) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFF0FDF4),
+                        border = BorderStroke(1.2.dp, Color(0xFF16A34A)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "🧠 30-दिन औसत (${uiState.autoStockSampleDays} दिन) + 2L बफ़र ऑटो-स्टॉक",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF15803D)
+                            )
+                            Text(
+                                "आज कोई मैन्युअल स्टॉक नहीं भरा गया था, इसलिए पिछले 30 दिनों की डिलीवरी औसत के हिसाब से शुरुआती स्टॉक स्वतः तैयार हुआ है।",
+                                fontSize = 11.sp,
+                                color = Color(0xFF166534)
+                            )
+                        }
+                    }
+                }
+
                 uiState.tomorrowDemand?.let { forecast ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -301,13 +325,17 @@ fun DailyClosingSummaryDialog(
     uiState: DailyTaskUiState,
     onDismiss: () -> Unit,
     onShareWhatsApp: () -> Unit,
-    onSharePdf: () -> Unit
+    onSharePdf: () -> Unit,
+    onCallCustomer: (DailyCustomerCardItem) -> Unit = {},
+    onWhatsAppCustomer: (DailyCustomerCardItem) -> Unit = {}
 ) {
-    val totalCollected = CalculationEngine.round2(uiState.totalCashCollected + uiState.totalOnlineCollected)
+    val totalCashCombined = CalculationEngine.round2(uiState.totalCashCollected + uiState.todaySeparateDuePayments)
+    val totalCollected = CalculationEngine.round2(totalCashCombined + uiState.totalOnlineCollected)
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Color.White,
         title = {
-            Text("🌙 रूट समापन एवं हिसाब (Daily Closing)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("🌙 शाम का हिसाब व क्लोजिंग (Closing)", fontWeight = FontWeight.Black, fontSize = 16.sp, color = Color(0xFF0F172A))
         },
         text = {
             Column(
@@ -318,54 +346,108 @@ fun DailyClosingSummaryDialog(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
+                    color = Color(0xFFDBEAFE),
+                    border = BorderStroke(1.2.dp, Color(0xFF2563EB)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("तारीख: ${CalculationEngine.formatDateDisplay(uiState.selectedDate)}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("तारीख: ${CalculationEngine.formatDateDisplay(uiState.selectedDate)}", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = Color(0xFF1E3A8A))
                         Text(
                             "ग्राहक: ${uiState.allActiveCustomers.size} | पूर्ण: ${uiState.completedCount} | नागा: ${uiState.nagaCount} | बाकी: ${uiState.pendingCount} | Alt ऑफ़: ${uiState.alternateOffCount}",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF1E40AF)
                         )
                     }
                 }
 
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    color = Color(0xFFF8FAFC),
+                    border = BorderStroke(1.2.dp, Color(0xFFCBD5E1)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("कुल दूध वितरण:", fontSize = 12.sp)
-                            Text("${uiState.totalMilk} L", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                            Text("कुल दूध वितरण:", fontSize = 12.sp, color = Color(0xFF334155))
+                            Text("${uiState.totalMilk} L", fontWeight = FontWeight.Black, fontSize = 13.sp, color = Color(0xFF1E3A8A))
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("कुल बिल (Total Bill):", fontSize = 12.sp)
-                            Text(CalculationEngine.formatMoney(uiState.totalBill), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("आज का कुल बिल:", fontSize = 12.sp, color = Color(0xFF334155))
+                            Text(CalculationEngine.formatMoney(uiState.totalBill), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("नकद वसूली (Cash):", fontSize = 12.sp)
+                            Text("डिलीवरी नकद (Milk Cash):", fontSize = 12.sp, color = Color(0xFF334155))
                             Text(CalculationEngine.formatMoney(uiState.totalCashCollected), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF15803D))
                         }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("UPI / ऑनलाइन वसूली:", fontSize = 12.sp)
-                            Text(CalculationEngine.formatMoney(uiState.totalOnlineCollected), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1D4ED8))
+                        if (uiState.todaySeparateDuePayments > 0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("बकाया वसूली (Udhaari Rec.):", fontSize = 12.sp, color = Color(0xFF334155))
+                                Text("+${CalculationEngine.formatMoney(uiState.todaySeparateDuePayments)}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1D4ED8))
+                            }
+                        }
+                        if (uiState.totalOnlineCollected > 0) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("ऑनलाइन वसूली (इतिहास):", fontSize = 12.sp, color = Color(0xFF334155))
+                                Text(CalculationEngine.formatMoney(uiState.totalOnlineCollected), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF1D4ED8))
+                            }
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("कुल वसूली (Cash + UPI):", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text(CalculationEngine.formatMoney(totalCollected), fontWeight = FontWeight.Black, fontSize = 13.5.sp, color = Color(0xFF15803D))
+                            Text("जेब में कुल नकद (Total Cash):", fontSize = 12.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF0F172A))
+                            Text(CalculationEngine.formatMoney(totalCollected), fontWeight = FontWeight.Black, fontSize = 14.5.sp, color = Color(0xFF15803D))
                         }
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("कुल बाजार उधारी (Market Due):", fontSize = 12.sp)
-                            Text(CalculationEngine.formatMoney(uiState.totalMarketDue), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFFDC2626))
+                            Text("कुल बाजार उधारी (Market Due):", fontSize = 12.sp, color = Color(0xFF334155))
+                            Text(CalculationEngine.formatMoney(uiState.totalMarketDue), fontWeight = FontWeight.Black, fontSize = 13.sp, color = Color(0xFFB91C1C))
                         }
                         if (uiState.totalCustomerAdvance > 0) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("कुल अग्रिम जमा (Advance):", fontSize = 12.sp)
+                                Text("कुल अग्रिम जमा (Advance):", fontSize = 12.sp, color = Color(0xFF334155))
                                 Text(CalculationEngine.formatMoney(uiState.totalCustomerAdvance), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF15803D))
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.topPendingDueCustomers.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFFEF2F2),
+                        border = BorderStroke(1.2.dp, Color(0xFFEF4444)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("🔥 आज के टॉप ${uiState.topPendingDueCustomers.size} बड़े बकायेदार", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color(0xFF991B1B))
+                            uiState.topPendingDueCustomers.forEach { dueItem ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(dueItem.customer.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A), maxLines = 1)
+                                        Text("बकाया: ${CalculationEngine.formatMoney(dueItem.remainingDue)}", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFB91C1C))
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color.White,
+                                            border = BorderStroke(1.dp, Color(0xFF2563EB)),
+                                            modifier = Modifier.clickable { onCallCustomer(dueItem) }
+                                        ) {
+                                            Icon(Icons.Default.Call, contentDescription = "कॉल", tint = Color(0xFF1D4ED8), modifier = Modifier.padding(6.dp).size(15.dp))
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xFFDCFCE7),
+                                            border = BorderStroke(1.dp, Color(0xFF16A34A)),
+                                            modifier = Modifier.clickable { onWhatsAppCustomer(dueItem) }
+                                        ) {
+                                            Icon(Icons.Default.Chat, contentDescription = "WhatsApp", tint = Color(0xFF15803D), modifier = Modifier.padding(6.dp).size(15.dp))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -678,19 +760,19 @@ fun RunnerGuidelineDialog(onDismiss: () -> Unit) {
                 }
                 Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFEFF6FF), border = BorderStroke(1.dp, Color(0xFFBFDBFE))) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("💵 + 📲 Cash + UPI स्प्लिट व व्यू स्विच", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E40AF))
+                        Text("💵 तेज नकद एंट्री (+₹10..+₹500)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E40AF))
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("• नकद और UPI/ऑनलाइन दोनों अलग-अलग सेव होते हैं", fontSize = 11.5.sp, color = Color(0xFF1E3A8A))
-                        Text("• हेडर से 'लिस्ट' / 'कार्ड' में 1-टैप स्विच करें", fontSize = 11.5.sp, color = Color(0xFF1E3A8A))
-                        Text("• ↩️ Undo बटन से डिलीवरी या नागा तुरंत वापस लें", fontSize = 11.5.sp, color = Color(0xFF1E3A8A))
+                        Text("• ₹50 दो बार दबाएं = ₹100 अपने आप जुड़ जाएगा", fontSize = 11.5.sp, color = Color(0xFF1E3A8A))
+                        Text("• -10 / +10 और ⚡ चुकता बटन से 1-टैप में पूरा हिसाब", fontSize = 11.5.sp, color = Color(0xFF1E3A8A))
+                        Text("• 30-दिन औसत + 2L बफ़र से सुबह का स्टॉक ऑटो सेट होता है", fontSize = 11.5.sp, color = Color(0xFF1E3A8A))
                     }
                 }
                 Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFF0FDF4), border = BorderStroke(1.dp, Color(0xFFBBF7D0))) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("🤖 हाइब्रिड AI (0ms ऑफ़लाइन + Tailscale)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                        Text("🧠 100% ऑफ़लाइन स्मार्ट AI (0ms लोकल)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("• 'बोलें' माइक पर सीधे बोलें: '2.5 लीटर', '100 ऑनलाइन', 'चुकता', 'अगला', या 'रमेश 2 लीटर'", fontSize = 11.5.sp, color = Color(0xFF14532D))
-                        Text("• कार्ड पर पिछले 7 दिन का दूध पैटर्न और उधारी अलर्ट दिखेगा", fontSize = 11.5.sp, color = Color(0xFF14532D))
+                        Text("• 'बोलें' माइक पर बोलें: '2.5 लीटर', '100 नकद', 'चुकता', 'अगला', या 'रमेश 2 लीटर'", fontSize = 11.5.sp, color = Color(0xFF14532D))
+                        Text("• 7-दिन के कैलेंडर बॉक्स पर टैप करके पिछला दूध 1-टैप में दोहराएं", fontSize = 11.5.sp, color = Color(0xFF14532D))
                     }
                 }
             }
@@ -965,6 +1047,25 @@ fun CustomerNotesDialog(
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     categories.forEach { cat ->
                         FilterChip(selected = selectedCategory == cat, onClick = { selectedCategory = cat }, label = { Text(cat, fontSize = 11.sp) }, shape = RoundedCornerShape(6.dp))
+                    }
+                }
+                val quickPresets = remember {
+                    listOf("गेट बंद रहता है", "सुबह जल्दी दें", "घंटी बजाएं", "कल डबल दें", "छुट्टा रखें")
+                }
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    quickPresets.forEach { preset ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFF1F5F9),
+                            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier.clickable {
+                                noteContent = if (noteContent.isBlank()) preset else "$noteContent • $preset"
+                                selectedCategory = "Delivery"
+                                isPinned = true
+                            }
+                        ) {
+                            Text("+ $preset", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0F172A), modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                        }
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1371,7 +1472,7 @@ fun RunnerMoreMenuDialog(
     item: DailyCustomerCardItem,
     onDismiss: () -> Unit,
     onOpenKhata: () -> Unit,
-    onOpenQr: () -> Unit,
+    onQuickDuePayment: () -> Unit,
     onOpenReceipt: () -> Unit,
     onOpenNotes: () -> Unit,
     onOpenWhatsApp: () -> Unit,
@@ -1381,29 +1482,29 @@ fun RunnerMoreMenuDialog(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val cashVal = item.currentCashInput.toDoubleOrNull() ?: 0.0
-    val onlineVal = item.currentOnlineInput.toDoubleOrNull() ?: 0.0
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Color.White,
         title = {
             Column {
-                Text(item.customer.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                Text("Customer #${item.customer.id} • ${item.customer.mohalla}", fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
+                Text(item.customer.name, fontSize = 17.sp, fontWeight = FontWeight.Black, color = Color(0xFF0F172A))
+                Text("Customer #${item.customer.id} • ${item.customer.mohalla}", fontSize = 11.5.sp, color = Color(0xFF475569))
             }
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(10.dp), color = colorScheme.primaryContainer.copy(alpha = 0.4f), border = BorderStroke(0.5.dp, colorScheme.primary.copy(alpha = 0.3f)), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFF8FAFC), border = BorderStroke(1.2.dp, Color(0xFFCBD5E1)), modifier = Modifier.fillMaxWidth()) {
                     Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text("Today's Bill: ${CalculationEngine.formatMoney(item.todayBill)}", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
-                            Text("Cash: ${CalculationEngine.formatMoney(cashVal)} • UPI: ${CalculationEngine.formatMoney(onlineVal)}", fontSize = 11.sp, color = colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text("आज का बिल: ${CalculationEngine.formatMoney(item.todayBill)}", fontSize = 11.5.sp, color = Color(0xFF334155))
+                            Text("नकद जमा: ${CalculationEngine.formatMoney(cashVal)}", fontSize = 12.sp, color = Color(0xFF15803D), fontWeight = FontWeight.Black)
                         }
                         Column(horizontalAlignment = Alignment.End) {
                             if (item.advance > 0) {
-                                Text("Advance: ${CalculationEngine.formatMoney(item.advance)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                                Text("एडवांस: ${CalculationEngine.formatMoney(item.advance)}", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color(0xFF15803D))
                             } else {
-                                Text("Due: ${CalculationEngine.formatMoney(item.remainingDue)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (item.remainingDue > 0) colorScheme.error else colorScheme.onSurface)
+                                Text("बकाया: ${CalculationEngine.formatMoney(item.remainingDue)}", fontSize = 12.sp, fontWeight = FontWeight.Black, color = if (item.remainingDue > 0) Color(0xFFB91C1C) else Color(0xFF0F172A))
                             }
                         }
                     }
@@ -1412,12 +1513,12 @@ fun RunnerMoreMenuDialog(
                     OutlinedButton(onClick = { onDismiss(); onAiCleanName() }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF7E22CE)), shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(42.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                         Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("✨ AI नाम सुधारें", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("नाम सुधारें", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(onClick = { onDismiss(); onAiDeliveryNote() }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFD97706)), shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(42.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                         Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("🎙️ AI नोट", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("🎙️ डिलीवरी नोट", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1426,10 +1527,8 @@ fun RunnerMoreMenuDialog(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Khata", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
-                    OutlinedButton(onClick = { onDismiss(); onOpenQr() }, shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(42.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
-                        Icon(Icons.Default.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("UPI QR", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Button(onClick = { onDismiss(); onQuickDuePayment() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)), shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(42.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Text("💰 बकाया जमा", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1445,7 +1544,7 @@ fun RunnerMoreMenuDialog(
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { onDismiss(); onOpenWhatsApp() }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF25D366)), shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(42.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    OutlinedButton(onClick = { onDismiss(); onOpenWhatsApp() }, colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF15803D)), shape = RoundedCornerShape(8.dp), modifier = Modifier.weight(1f).height(42.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("WhatsApp", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -1459,23 +1558,23 @@ fun RunnerMoreMenuDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        shape = RoundedCornerShape(14.dp),
-        containerColor = colorScheme.surface
+        shape = RoundedCornerShape(14.dp)
     )
 }
 
 @Composable
 fun AiDeliveryNoteDialog(
     item: DailyCustomerCardItem,
-    aiClient: PrivateAiApiClient,
     onDismiss: () -> Unit,
     onSaveNote: (String) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
     var noteText by remember { mutableStateOf(item.pinnedNote ?: "") }
-    var isAiFormatting by remember { mutableStateOf(false) }
+
+    fun cleanLocalNote(raw: String): String {
+        return raw.trim().replace(Regex("\\s+"), " ").take(120)
+    }
 
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -1483,28 +1582,21 @@ fun AiDeliveryNoteDialog(
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                noteText = spoken
-                if (aiClient.isAiEnabled) {
-                    isAiFormatting = true
-                    coroutineScope.launch {
-                        val formatted = aiClient.formatDeliveryNote(spoken)
-                        if (formatted.isNotBlank()) noteText = formatted
-                        isAiFormatting = false
-                    }
-                }
+                noteText = cleanLocalNote(spoken)
             }
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Color.White,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Mic, contentDescription = null, tint = Color(0xFFD97706), modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
-                    Text("AI डिलीवरी नोट", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("#${item.routeIndex + 1} ${item.customer.name}", fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
+                    Text("डिलीवरी नोट (बोलकर/लिखकर)", fontSize = 16.sp, fontWeight = FontWeight.Black, color = Color(0xFF0F172A))
+                    Text("#${item.routeIndex + 1} ${item.customer.name}", fontSize = 11.5.sp, color = Color(0xFF475569))
                 }
             }
         },
@@ -1535,28 +1627,14 @@ fun AiDeliveryNoteDialog(
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(
-                        onClick = {
-                            if (noteText.isNotBlank()) {
-                                isAiFormatting = true
-                                coroutineScope.launch {
-                                    val formatted = aiClient.formatDeliveryNote(noteText)
-                                    if (formatted.isNotBlank()) noteText = formatted
-                                    isAiFormatting = false
-                                }
-                            }
-                        },
-                        enabled = !isAiFormatting && noteText.isNotBlank(),
+                        onClick = { if (noteText.isNotBlank()) noteText = cleanLocalNote(noteText) },
+                        enabled = noteText.isNotBlank(),
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        if (isAiFormatting) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                        } else {
-                            Icon(Icons.Default.ElectricBolt, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                        }
-                        Text("✨ AI संक्षेप करें", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Default.ElectricBolt, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("टेक्स्ट साफ़ करें", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                     if (item.pinnedNote != null) {
                         TextButton(onClick = { onSaveNote("") }, colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFDC2626))) {
@@ -1568,63 +1646,45 @@ fun AiDeliveryNoteDialog(
         },
         confirmButton = { Button(onClick = { onSaveNote(noteText.trim()) }, shape = RoundedCornerShape(8.dp)) { Text("📌 पिन व सहेजें") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("रद्द करें") } },
-        shape = RoundedCornerShape(14.dp),
-        containerColor = colorScheme.surface
+        shape = RoundedCornerShape(14.dp)
     )
 }
 
 @Composable
 fun AiCustomerCleanDialog(
     item: DailyCustomerCardItem,
-    aiClient: PrivateAiApiClient,
     onDismiss: () -> Unit,
     onSave: (cleanName: String, cleanMohalla: String, landmarkWithNick: String) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    var cleanName by remember { mutableStateOf(item.customer.name) }
-    var nickname by remember { mutableStateOf("") }
-    var cleanMohalla by remember { mutableStateOf(item.customer.mohalla) }
-    var isCleaning by remember { mutableStateOf(false) }
-
-    LaunchedEffect(item.customer.id) {
-        if (aiClient.isAiEnabled) {
-            isCleaning = true
-            try {
-                val (cName, nick, cMohalla) = aiClient.cleanCustomerIdentity(item.customer.name, item.customer.mohalla)
-                cleanName = cName
-                nickname = nick
-                cleanMohalla = cMohalla
-            } finally {
-                isCleaning = false
-            }
-        }
+    fun cleanLocalTitle(raw: String): String {
+        return raw.replace(Regex("[\\p{So}\\p{Cn}]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
+    var cleanName by remember { mutableStateOf(cleanLocalTitle(item.customer.name)) }
+    var nickname by remember { mutableStateOf("") }
+    var cleanMohalla by remember { mutableStateOf(cleanLocalTitle(item.customer.mohalla)) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = Color.White,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Tune, contentDescription = null, tint = Color(0xFF7E22CE), modifier = Modifier.size(20.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Column {
-                    Text("AI नाम व पता सुधारक", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("अनावश्यक इमोजी व कचरा हटाकर साफ करें", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                    Text("नाम व पता सुधारक", fontSize = 16.sp, fontWeight = FontWeight.Black, color = Color(0xFF0F172A))
+                    Text("अनावश्यक इमोजी व स्पेस हटाकर साफ़ करें", fontSize = 11.sp, color = Color(0xFF475569))
                 }
             }
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(8.dp), color = colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFFF1F5F9), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(8.dp)) {
-                        Text("मूल नाम: ${item.customer.name}", fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
-                        Text("मूल मोहल्ला: ${item.customer.mohalla}", fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
-                    }
-                }
-                if (isCleaning) {
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("AI नाम साफ कर रहा है...", fontSize = 11.5.sp, color = colorScheme.primary)
+                        Text("मूल नाम: ${item.customer.name}", fontSize = 11.5.sp, color = Color(0xFF475569))
+                        Text("मूल मोहल्ला: ${item.customer.mohalla}", fontSize = 11.5.sp, color = Color(0xFF475569))
                     }
                 }
                 OutlinedTextField(value = cleanName, onValueChange = { cleanName = it }, label = { Text("साफ नाम") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp))
@@ -1645,8 +1705,7 @@ fun AiCustomerCleanDialog(
             ) { Text("स्वीकार करें व सहेजें ✓") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("रद्द करें") } },
-        shape = RoundedCornerShape(14.dp),
-        containerColor = colorScheme.surface
+        shape = RoundedCornerShape(14.dp)
     )
 }
 
@@ -1950,5 +2009,128 @@ fun RunnerReceiptShareDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         shape = RoundedCornerShape(14.dp),
         containerColor = colorScheme.surface
+    )
+}
+
+@Composable
+fun QuickDuePaymentDialog(
+    item: DailyCustomerCardItem,
+    onDismiss: () -> Unit,
+    onConfirmPayment: (amount: Double, note: String) -> Unit
+) {
+    val maxDue = if (item.remainingDue > 0) item.remainingDue else item.prevDue.coerceAtLeast(0.0)
+    var amountText by remember { mutableStateOf("") }
+    var noteText by remember { mutableStateOf("") }
+    val parsedAmount = amountText.toDoubleOrNull() ?: 0.0
+
+    fun addDelta(delta: Double) {
+        val current = amountText.toDoubleOrNull() ?: 0.0
+        val next = (current + delta).coerceAtLeast(0.0)
+        amountText = if (next <= 0.0) "" else "%.0f".format(Locale.US, next)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        title = {
+            Column {
+                Text("💰 अलग उधारी / बकाया जमा (Cash Only)", fontSize = 15.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF0F172A))
+                Text("#${item.routeIndex + 1} • ${item.customer.name}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF475569))
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (maxDue > 0) Color(0xFFFEF2F2) else Color(0xFFF0FDF4),
+                    border = BorderStroke(1.2.dp, if (maxDue > 0) Color(0xFFEF4444) else Color(0xFF16A34A)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (maxDue > 0) "कुल शेष बकाया:" else "खाता स्थिति:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0F172A))
+                        Text(
+                            if (maxDue > 0) CalculationEngine.formatMoney(maxDue) else "एडवांस ${CalculationEngine.formatMoney(item.advance)}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            color = if (maxDue > 0) Color(0xFFB91C1C) else Color(0xFF15803D)
+                        )
+                    }
+                }
+
+                Text("जल्दी नकद जोड़ें (दबाते जाएं):", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(100.0, 200.0, 500.0, 1000.0).forEach { chipAmt ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFF1F5F9),
+                            border = BorderStroke(1.2.dp, Color(0xFF94A3B8)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { addDelta(chipAmt) }
+                        ) {
+                            Text(
+                                "+₹${chipAmt.toInt()}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF0F172A),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (maxDue > 0) {
+                        Button(
+                            onClick = { amountText = "%.0f".format(Locale.US, maxDue) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1.5f)
+                        ) {
+                            Text("⚡ पूरा चुकता ₹%.0f".format(maxDue), fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { amountText = "" },
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("साफ़ (Clear)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB91C1C))
+                    }
+                }
+
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("नकद प्राप्त राशि (₹)") },
+                    prefix = { Text("₹ ", fontWeight = FontWeight.Black) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("टिप्पणी (वैकल्पिक)") },
+                    placeholder = { Text("जैसे: पुराना बकाया नकद मिला") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmPayment(parsedAmount, noteText.trim().ifBlank { "बकाया नकद जमा" }) },
+                enabled = parsedAmount > 0.0,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D))
+            ) {
+                Text("₹%.0f जमा करें ✓".format(parsedAmount), fontWeight = FontWeight.Black, color = Color.White)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("रद्द करें") }
+        },
+        shape = RoundedCornerShape(14.dp)
     )
 }

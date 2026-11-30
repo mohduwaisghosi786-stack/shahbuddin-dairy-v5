@@ -2,10 +2,12 @@ package com.shahbuddindairy.app.ai
 
 import com.shahbuddindairy.app.data.model.CustomerEntity
 import com.shahbuddindairy.app.data.model.DeliveryEntity
+import com.shahbuddindairy.app.domain.CalculationEngine
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class DemandForecast(
     val totalLiters: Double,
@@ -34,6 +36,18 @@ data class DayHistoryPoint(
     val hasRecord: Boolean
 )
 
+data class WeeklyCustomerSummary(
+    val totalLiters: Double,
+    val avgLiters: Double,
+    val nagaCount: Int
+)
+
+data class AutoOpeningStock(
+    val buffaloLiters: Double,
+    val cowLiters: Double,
+    val sampleDaysCount: Int
+)
+
 /**
  * 100% Offline, Deterministic Local AI Analytics & Prediction Suite.
  * Uses thread-safe java.time.LocalDate and pre-indexed customer lists for zero-lag execution.
@@ -52,7 +66,56 @@ object DairyAiPredictor {
     }
 
     /**
-     * Forecasts tomorrow's milk requirements based on customer schedules, alternate-day cycles, and recent patterns.
+     * Computes automatic morning opening stock from the last 30 days' delivered Buffalo & Cow averages + 2L buffer.
+     */
+    fun calculate30DayAutoOpeningStock(
+        allDeliveries: List<DeliveryEntity>,
+        targetDate: String,
+        bufferPerTypeLiters: Double = 2.0
+    ): AutoOpeningStock {
+        val target = parseDateSafe(targetDate) ?: LocalDate.now()
+        val windowStartStr = target.minusDays(30).format(isoFormatter)
+        val targetStr = target.format(isoFormatter)
+
+        val buffaloByDay = HashMap<String, Double>()
+        val cowByDay = HashMap<String, Double>()
+        val activeDays = HashSet<String>()
+
+        for (d in allDeliveries) {
+            if (d.isVoid || d.status != "delivered" || d.liters <= 0.0) continue
+            if (d.date < windowStartStr || d.date >= targetStr) continue
+            activeDays.add(d.date)
+            if (d.milkType == "गाय" || d.milkType.contains("cow", ignoreCase = true)) {
+                cowByDay[d.date] = (cowByDay[d.date] ?: 0.0) + d.liters
+            } else {
+                buffaloByDay[d.date] = (buffaloByDay[d.date] ?: 0.0) + d.liters
+            }
+        }
+
+        if (activeDays.isEmpty()) {
+            return AutoOpeningStock(buffaloLiters = 75.0, cowLiters = 10.0, sampleDaysCount = 0)
+        }
+
+        val dayCount = activeDays.size.toDouble()
+        val bufAvg = buffaloByDay.values.sum() / dayCount
+        val cowAvg = cowByDay.values.sum() / dayCount
+
+        val bufWithBuffer = if (bufAvg > 0.0) roundToHalfLiter(bufAvg + bufferPerTypeLiters) else 0.0
+        val cowWithBuffer = if (cowAvg > 0.0) roundToHalfLiter(cowAvg + bufferPerTypeLiters) else 0.0
+
+        return AutoOpeningStock(
+            buffaloLiters = bufWithBuffer,
+            cowLiters = cowWithBuffer,
+            sampleDaysCount = activeDays.size
+        )
+    }
+
+    private fun roundToHalfLiter(v: Double): Double {
+        return (v * 2.0).roundToInt() / 2.0
+    }
+
+    /**
+     * Forecasts tomorrow's milk requirements based on customer schedules and alternate-day cycles.
      */
     fun forecastTomorrowDemand(
         customers: List<CustomerEntity>,
@@ -130,7 +193,7 @@ object DairyAiPredictor {
     }
 
     /**
-     * O(K log K) fast overload accepting pre-filtered deliveries for a single customer.
+     * O(K log K) fast overload highlighting 5+ day unpaid customers and high-due accounts.
      */
     fun evaluatePaymentRiskForCustomer(
         customer: CustomerEntity,
@@ -152,10 +215,11 @@ object DairyAiPredictor {
             }
         }
 
-        val isHighRisk = currentDue >= 1000.0 || consecutiveUnpaidDays >= 4
+        val isHighRisk = currentDue >= 1000.0 || consecutiveUnpaidDays >= 5
         if (currentDue < 300.0 && consecutiveUnpaidDays < 3) return null
 
         val alertMsg = when {
+            consecutiveUnpaidDays >= 5 -> "⚠️ $consecutiveUnpaidDays दिन से बकाया (₹%.0f) • तकादा करें".format(Locale.ENGLISH, currentDue)
             isHighRisk -> "⚠️ उधारी अलर्ट: ₹%.0f (%d दिन से बकाया)".format(Locale.ENGLISH, currentDue, consecutiveUnpaidDays)
             else -> "बाकी: ₹%.0f".format(Locale.ENGLISH, currentDue)
         }
@@ -183,7 +247,7 @@ object DairyAiPredictor {
     }
 
     /**
-     * O(K) fast overload accepting pre-filtered deliveries for a single customer.
+     * O(K) fast overload accepting pre-filtered deliveries for a single customer with 3-char English day labels (MON/TUE...).
      */
     fun get7DayHistoryForCustomer(
         endDateStr: String,
@@ -201,7 +265,7 @@ object DairyAiPredictor {
         for (i in 6 downTo 0) {
             val targetDate = endDate.minusDays(i.toLong())
             val dStr = targetDate.format(isoFormatter)
-            val label = targetDate.format(shortDayFormatter).take(2).uppercase(Locale.US)
+            val label = targetDate.format(shortDayFormatter).take(3).uppercase(Locale.US)
 
             val deliv = delivMap[dStr]
             if (deliv != null) {
@@ -229,9 +293,50 @@ object DairyAiPredictor {
         return list
     }
 
+    fun summarize7DayHistory(history: List<DayHistoryPoint>): WeeklyCustomerSummary {
+        var total = 0.0
+        var deliveredDays = 0
+        var nagaDays = 0
+        for (p in history) {
+            if (p.isNaga) {
+                nagaDays++
+            } else if (p.hasRecord && p.liters > 0.0) {
+                total += p.liters
+                deliveredDays++
+            }
+        }
+        val avg = if (deliveredDays > 0) CalculationEngine.round2(total / deliveredDays) else 0.0
+        return WeeklyCustomerSummary(
+            totalLiters = CalculationEngine.round2(total),
+            avgLiters = avg,
+            nagaCount = nagaDays
+        )
+    }
+
     /**
-     * Suggests smart milk quantity if the customer's recent 7-day modal quantity consistently
-     * differs from their defaultLiters (e.g., customer recently shifted from 1.5L to 2.0L).
+     * Detects unusual milk quantity entries compared to the customer's baseline/weekly average.
+     */
+    fun detectMilkQuantityAnomaly(
+        customer: CustomerEntity,
+        enteredLiters: Double,
+        weeklySummary: WeeklyCustomerSummary?
+    ): String? {
+        if (enteredLiters <= 0.0) return null
+        val baseline = when {
+            weeklySummary != null && weeklySummary.avgLiters > 0.0 -> weeklySummary.avgLiters
+            customer.defaultLiters > 0.0 -> customer.defaultLiters
+            else -> return null
+        }
+        return when {
+            enteredLiters >= baseline * 2.0 -> "⚠️ सामान्य (%.1fL) से दोगुनी+ मात्रा — जांच लें".format(Locale.US, baseline)
+            enteredLiters <= baseline * 0.4 && baseline >= 1.0 -> "⚠️ सामान्य (%.1fL) से काफी कम मात्रा".format(Locale.US, baseline)
+            else -> null
+        }
+    }
+
+    /**
+     * Suggests smart milk quantity if the customer's recent 5-day modal quantity consistently
+     * differs from their defaultLiters.
      */
     fun suggestSmartRoutineLiters(
         customer: CustomerEntity,
@@ -259,7 +364,7 @@ object DairyAiPredictor {
      * Generates a polite, respectful WhatsApp reminder message string.
      */
     fun generateSoftReminderText(customerName: String, dueAmount: Double): String {
-        return "Shahbuddin Dairy: ${customerName} जी, आपके दूध का कुल ₹%.0f का हिसाब बाकी है। सुविधा अनुसार ऑनलाइन/नकद जमा करवा दें। धन्यवाद! — Shahbuddin Dairy"
+        return "Shahbuddin Dairy: ${customerName} जी, आपके दूध का कुल ₹%.0f का हिसाब बाकी है। सुविधा अनुसार नकद जमा करवा दें। धन्यवाद! — Shahbuddin Dairy"
             .format(Locale.ENGLISH, dueAmount)
     }
 }

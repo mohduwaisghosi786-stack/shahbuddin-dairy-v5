@@ -25,8 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -38,10 +39,9 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -51,9 +51,9 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -78,6 +78,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.shahbuddindairy.app.ai.DayHistoryPoint
+import com.shahbuddindairy.app.ai.WeeklyCustomerSummary
 import com.shahbuddindairy.app.audio.SoundEffectManager
 import com.shahbuddindairy.app.audio.SoundEvent
 import com.shahbuddindairy.app.data.model.CustomerEntity
@@ -87,9 +89,16 @@ import com.shahbuddindairy.app.ui.screens.DailyCustomerCardItem
 import java.util.Locale
 
 private val RatePresets = listOf(70.0, 65.0, 60.0)
-private val MinusSteps = listOf(0.25 to "-250 ml", 0.50 to "-500 ml", 1.00 to "-1 L")
-private val PlusSteps = listOf(0.25 to "+250 ml", 0.50 to "+500 ml", 1.00 to "+1 L")
-private val CashPresets = listOf("5", "10", "20", "50", "100", "200")
+private val MinusSteps = listOf(0.25 to "-250ml", 0.50 to "-500ml", 1.00 to "-1L")
+private val PlusSteps = listOf(0.25 to "+250ml", 0.50 to "+500ml", 1.00 to "+1L")
+private val AdditiveCashPresets = listOf(10.0, 20.0, 50.0, 100.0, 200.0, 500.0)
+
+// Sun-Guard Daylight High-Contrast Colors
+private val DaylightInk = Color(0xFF0F172A)
+private val DaylightMuted = Color(0xFF334155)
+private val DaylightBorder = Color(0xFF94A3B8)
+private val DaylightEmerald = Color(0xFF15803D)
+private val DaylightCrimson = Color(0xFFB91C1C)
 
 @Composable
 fun DailyTaskRunnerCard(
@@ -100,9 +109,7 @@ fun DailyTaskRunnerCard(
     onNext: () -> Unit,
     onQuantityChanged: (String) -> Unit,
     onCashChanged: (String) -> Unit,
-    onOnlineCashChanged: (String) -> Unit,
-    onSplitHalfClicked: (Double) -> Unit,
-    onFullOnlineClicked: (Double) -> Unit,
+    onAddCashDelta: (Double, Double) -> Unit,
     onUseSuggestedMilk: (Double) -> Unit,
     onSaveClicked: () -> Unit,
     onRateSelected: (Double) -> Unit,
@@ -114,6 +121,8 @@ fun DailyTaskRunnerCard(
     onPbsEditClicked: () -> Unit,
     onCallClicked: () -> Unit,
     onNotesClicked: () -> Unit,
+    onQuickDuePaymentClicked: () -> Unit,
+    onEditCustomerClicked: (CustomerEntity) -> Unit,
     onBillEditClicked: () -> Unit,
     onDueEditClicked: () -> Unit,
     onAdvanceEditClicked: () -> Unit,
@@ -122,10 +131,8 @@ fun DailyTaskRunnerCard(
     onSkipClicked: () -> Unit,
     onWhatsAppReceiptClicked: () -> Unit,
     onAiNoteClicked: () -> Unit,
-    onPoliteReminderClicked: () -> Unit,
-    onQrClicked: () -> Unit
+    onPoliteReminderClicked: () -> Unit
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val gestureManager = remember { GestureSettingsManager.getInstance(context) }
@@ -137,7 +144,6 @@ fun DailyTaskRunnerCard(
 
     var totalDragX by remember(item.customer.id) { mutableFloatStateOf(0f) }
 
-    // Accurate Invariant Accounting (includes both Cash & Online/UPI)
     val milkVal = item.currentMilkInput.toDoubleOrNull() ?: item.customer.defaultLiters
     val rateVal = item.applicableRate
     val todayBillVal = CalculationEngine.round2(milkVal * rateVal)
@@ -145,9 +151,7 @@ fun DailyTaskRunnerCard(
     val existingAdvance = if (item.prevDue < 0) -item.prevDue else 0.0
     val totalRequiredVal = CalculationEngine.round2(todayBillVal + existingPbs)
     val cashReceivedVal = item.currentCashInput.toDoubleOrNull() ?: 0.0
-    val onlineReceivedVal = item.currentOnlineInput.toDoubleOrNull() ?: 0.0
-    val totalPaidNow = CalculationEngine.round2(cashReceivedVal + onlineReceivedVal)
-    val netBalance = CalculationEngine.round2(totalRequiredVal - (totalPaidNow + existingAdvance))
+    val netBalance = CalculationEngine.round2(totalRequiredVal - (cashReceivedVal + existingAdvance))
     val remainingDueVal = if (netBalance > 0) netBalance else 0.0
     val advanceRemainingVal = if (netBalance < 0) CalculationEngine.round2(-netBalance) else 0.0
     val exactPayableAmt = (totalRequiredVal - existingAdvance).coerceAtLeast(0.0)
@@ -168,7 +172,6 @@ fun DailyTaskRunnerCard(
                     }
                 )
             }
-            // Horizontal-only swipe: zero conflict with vertical card scrolling!
             .pointerInput(item.customer.id) {
                 detectHorizontalDragGestures(
                     onDragStart = { totalDragX = 0f },
@@ -205,8 +208,8 @@ fun DailyTaskRunnerCard(
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = colorScheme.surface),
-            border = BorderStroke(1.5.dp, colorScheme.outlineVariant),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = BorderStroke(1.5.dp, DaylightBorder),
             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
         ) {
             Column(
@@ -226,48 +229,39 @@ fun DailyTaskRunnerCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                        color = Color(0xFFF1F5F9),
+                        border = BorderStroke(1.2.dp, DaylightBorder),
                         modifier = Modifier.clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onPrev()
                         }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.ChevronLeft, contentDescription = "पिछला", tint = colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("पिछला", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "पिछला", tint = DaylightInk, modifier = Modifier.size(16.dp))
+                            Text("पिछला", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = DaylightInk)
                         }
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                            border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            color = Color(0xFFE0F2FE),
+                            border = BorderStroke(1.2.dp, Color(0xFF0284C7)),
                             modifier = Modifier.clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onCustomerNumberClicked()
                             }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "ग्राहक ${currentIndex + 1} / $totalCount",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Black,
-                                    color = colorScheme.primary
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Icon(Icons.Default.ExpandMore, contentDescription = "सूची", tint = colorScheme.primary, modifier = Modifier.size(14.dp))
+                                Text("ग्राहक ${currentIndex + 1} / $totalCount", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color(0xFF0369A1))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Icon(Icons.Default.ExpandMore, contentDescription = "सूची", tint = Color(0xFF0369A1), modifier = Modifier.size(14.dp))
                             }
                         }
 
@@ -275,19 +269,19 @@ fun DailyTaskRunnerCard(
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = Color(0xFFFEF3C7),
-                                border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                border = BorderStroke(1.5.dp, Color(0xFFD97706)),
                                 modifier = Modifier.clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     onUndoClicked()
                                 }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Undo, contentDescription = "Undo", tint = Color(0xFFB45309), modifier = Modifier.size(13.dp))
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", tint = Color(0xFF92400E), modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(2.dp))
-                                    Text("Undo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                                    Text("Undo", fontSize = 11.sp, fontWeight = FontWeight.Black, color = Color(0xFF92400E))
                                 }
                             }
                         }
@@ -295,34 +289,33 @@ fun DailyTaskRunnerCard(
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = colorScheme.primaryContainer,
-                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.5f)),
+                        color = Color(0xFFDCFCE7),
+                        border = BorderStroke(1.2.dp, DaylightEmerald),
                         modifier = Modifier.clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onNext()
                         }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("अगला", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Icon(Icons.Default.ChevronRight, contentDescription = "अगला", tint = colorScheme.primary, modifier = Modifier.size(16.dp))
+                            Text("अगला", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = DaylightEmerald)
+                            Icon(Icons.Default.ChevronRight, contentDescription = "अगला", tint = DaylightEmerald, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
 
-                // 1. CUSTOMER HEADER ROW
+                // 1. CUSTOMER HEADER ROW (Tap Name to Edit Master directly!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(42.dp)
                             .clip(CircleShape)
-                            .background(colorScheme.primaryContainer)
+                            .background(Color(0xFFDCFCE7))
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onCustomerNumberClicked()
@@ -331,42 +324,37 @@ fun DailyTaskRunnerCard(
                     ) {
                         Text(
                             text = "#${item.routeIndex + 1}",
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Black,
                             fontSize = 14.5.sp,
-                            color = colorScheme.primary
+                            color = DaylightEmerald
                         )
                     }
                     Spacer(modifier = Modifier.width(9.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onEditCustomerClicked(item.customer) }
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text(
                                 text = item.customer.name,
-                                fontSize = 17.5.sp,
+                                fontSize = 18.sp,
                                 fontWeight = FontWeight.Black,
-                                color = colorScheme.onSurface,
+                                color = DaylightInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Default.Edit, contentDescription = "Edit Customer", tint = Color(0xFF475569), modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = when {
-                                    item.isDone -> Color(0xFFDCFCE7)
-                                    item.isNaga -> Color(0xFFFEE2E2)
-                                    else -> Color(0xFFFEF3C7)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    when {
-                                        item.isDone -> Color(0xFF86EFAC)
-                                        item.isNaga -> Color(0xFFFCA5A5)
-                                        else -> Color(0xFFFCD34D)
-                                    }
-                                )
+                                    item.isDone -> Color(0xFF15803D)
+                                    item.isNaga -> Color(0xFFDC2626)
+                                    else -> Color(0xFFD97706)
+                                }
                             ) {
                                 Text(
                                     text = when {
@@ -376,19 +364,16 @@ fun DailyTaskRunnerCard(
                                     },
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = when {
-                                        item.isDone -> Color(0xFF15803D)
-                                        item.isNaga -> Color(0xFFDC2626)
-                                        else -> Color(0xFFB45309)
-                                    },
+                                    color = Color.White,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Text(
                             text = "ID: #${item.customer.id} • ${item.customer.mohalla}${if (item.customer.landmark.isNotBlank()) " • ${item.customer.landmark}" else ""}",
-                            fontSize = 11.sp,
-                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = DaylightMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -396,175 +381,157 @@ fun DailyTaskRunnerCard(
 
                     if (item.customer.phone.isNotBlank()) {
                         IconButton(onClick = onCallClicked, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Call, contentDescription = "Call", tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Call, contentDescription = "Call", tint = DaylightEmerald, modifier = Modifier.size(18.dp))
                         }
                     }
                     IconButton(onClick = onKhataClicked, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.History, contentDescription = "Khata", tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.History, contentDescription = "Khata", tint = Color(0xFF1D4ED8), modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onAiNoteClicked, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Mic, contentDescription = "AI Note", tint = Color(0xFFD97706), modifier = Modifier.size(18.dp))
                     }
                     IconButton(onClick = onMoreClicked, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        Icon(Icons.Default.MoreVert, contentDescription = "More", tint = DaylightInk, modifier = Modifier.size(19.dp))
                     }
                 }
 
-                // 7-DAY AI MINI PATTERN STRIP + PAYMENT RISK BADGE + NOTES BADGE
-                if (item.weeklyHistory.isNotEmpty() || item.paymentRiskAlert != null) {
+                // 2. CLEAN FULL-WIDTH 7-DAY WEEKLY TRACKER (MON/TUE... + Liters/Naaga + 7-Day Total Bar)
+                if (item.weeklyHistory.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    AdvancedWeeklyTrackerCard(
+                        weeklyHistory = item.weeklyHistory,
+                        summary = item.weeklySummary,
+                        onDayClicked = { liters ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onQuantityChanged("%.2f".format(Locale.US, liters))
+                        }
+                    )
+                }
+
+                // 5+ DAY RECOVERY SCORE / HIGH RISK ALERT + QUICK DUE PAY CHIP
+                if (item.paymentRiskAlert != null) {
                     Spacer(modifier = Modifier.height(5.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (item.isHighPaymentRisk) Color(0xFFFEE2E2) else Color(0xFFFEF3C7),
+                        border = BorderStroke(1.2.dp, if (item.isHighPaymentRisk) Color(0xFFEF4444) else Color(0xFFF59E0B)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            item.weeklyHistory.forEach { day ->
-                                val bg = when {
-                                    day.isNaga -> Color(0xFFFEE2E2)
-                                    day.hasRecord && day.liters > 0 -> Color(0xFFDCFCE7)
-                                    else -> colorScheme.surfaceVariant
-                                }
-                                val txtColor = when {
-                                    day.isNaga -> Color(0xFFDC2626)
-                                    day.hasRecord && day.liters > 0 -> Color(0xFF15803D)
-                                    else -> colorScheme.onSurfaceVariant
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(5.dp),
-                                    color = bg
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                    ) {
-                                        Text(day.dayLabel.take(1), fontSize = 8.sp, color = txtColor, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = if (day.isNaga) "✕" else if (day.hasRecord) "%.1f".format(Locale.US, day.liters).removeSuffix(".0") else "-",
-                                            fontSize = 8.5.sp,
-                                            color = txtColor,
-                                            fontWeight = FontWeight.Black
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (item.notesCount > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = colorScheme.surfaceVariant,
-                                    modifier = Modifier.clickable { onNotesClicked() }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(Icons.Default.EditNote, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(12.dp))
-                                        Text("${item.notesCount}", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                                    }
-                                }
-                            }
-                            if (item.paymentRiskAlert != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = if (item.isHighPaymentRisk) Color(0xFFFEE2E2) else Color(0xFFFEF3C7),
-                                    border = BorderStroke(0.5.dp, if (item.isHighPaymentRisk) Color(0xFFFCA5A5) else Color(0xFFFCD34D))
-                                ) {
-                                    Text(
-                                        text = item.paymentRiskAlert,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (item.isHighPaymentRisk) Color(0xFFB91C1C) else Color(0xFF92400E),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                    )
-                                }
+                            Text(
+                                text = item.paymentRiskAlert,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (item.isHighPaymentRisk) DaylightCrimson else Color(0xFF92400E),
+                                modifier = Modifier.weight(1f).clickable { onPoliteReminderClicked() }
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF15803D),
+                                modifier = Modifier.clickable { onQuickDuePaymentClicked() }
+                            ) {
+                                Text(
+                                    text = "💰 जमा करें",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
                             }
                         }
                     }
                 }
 
-                // PINNED NOTE
+                // PINNED GENUINE DELIVERY NOTE (Only real delivery instructions, never old auto payment notes!)
                 if (item.pinnedNote != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = Color(0xFFFEF3C7),
-                        border = BorderStroke(0.5.dp, Color(0xFFF59E0B)),
+                        border = BorderStroke(1.2.dp, Color(0xFFF59E0B)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onAiNoteClicked() }
+                            .clickable { onNotesClicked() }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("📌 ${item.pinnedNote}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF92400E), modifier = Modifier.weight(1f))
-                            Icon(Icons.Default.Edit, contentDescription = null, tint = Color(0xFF92400E), modifier = Modifier.size(12.dp))
+                            Text("📌 ${item.pinnedNote}", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF78350F), modifier = Modifier.weight(1f))
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = Color(0xFF78350F), modifier = Modifier.size(13.dp))
                         }
                     }
                 }
 
-                // YESTERDAY SUMMARY + NOTES CHIP
-                Spacer(modifier = Modifier.height(4.dp))
+                // YESTERDAY SUMMARY + NOTES + QUICK DUE PAYMENT CHIPS
+                Spacer(modifier = Modifier.height(5.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (item.yesterdayWasNaga) {
-                        Text("कल: नागा (0L)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                        Text("कल: नागा (0L)", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = DaylightCrimson)
                     } else if (item.yesterdayDeliveredLiters != null && item.yesterdayDeliveredLiters > 0.0) {
                         Text(
                             "कल: ${item.yesterdayDeliveredLiters}L • बिल ₹%.0f • जमा ₹%.0f".format(
                                 item.yesterdayBill ?: 0.0,
                                 item.yesterdayPaidCash ?: 0.0
                             ),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = colorScheme.onSurfaceVariant
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DaylightMuted
                         )
                     } else {
-                        Text("कल: 0L", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
+                        Text("कल: 0L", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = DaylightMuted)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = colorScheme.surfaceVariant,
-                            modifier = Modifier.clickable { onNotesClicked() }
-                        ) {
-                            Text("📝 नोट्स", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
-                        }
-                        if (item.pinnedNote == null) {
+                        if (existingPbs > 0 || remainingDueVal > 0) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFFFEF3C7),
-                                modifier = Modifier.clickable { onAiNoteClicked() }
+                                color = Color(0xFFDCFCE7),
+                                border = BorderStroke(1.dp, DaylightEmerald),
+                                modifier = Modifier.clickable { onQuickDuePaymentClicked() }
                             ) {
-                                Row(modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.Mic, contentDescription = null, tint = Color(0xFF92400E), modifier = Modifier.size(10.dp))
+                                Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Payments, contentDescription = null, tint = DaylightEmerald, modifier = Modifier.size(11.dp))
                                     Spacer(modifier = Modifier.width(2.dp))
-                                    Text("AI नोट", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF92400E))
+                                    Text("बकाया जमा", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = DaylightEmerald)
                                 }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFF1F5F9),
+                            border = BorderStroke(1.dp, DaylightBorder),
+                            modifier = Modifier.clickable { onNotesClicked() }
+                        ) {
+                            Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.EditNote, contentDescription = null, tint = DaylightInk, modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = if (item.notesCount > 0) "नोट्स (${item.notesCount})" else "नोट्स",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DaylightInk
+                                )
                             }
                         }
                     }
                 }
 
-                // ALTERNATE DAY NOTICE + 1-TAP ALTERNATE OFF BUTTON
+                // ALTERNATE DAY NOTICE
                 if (item.isAlternateOff && !item.isDone && !item.isNaga) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFEFF6FF),
-                        border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                        color = Color(0xFFDBEAFE),
+                        border = BorderStroke(1.2.dp, Color(0xFF2563EB)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -572,46 +539,49 @@ fun DailyTaskRunnerCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "🔵 अल्टरनेट ऑफ़ दिन",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1E40AF)
-                            )
+                            Text("🔵 अल्टरनेट ऑफ़ दिन", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1E3A8A))
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFF2563EB),
+                                color = Color(0xFF1D4ED8),
                                 modifier = Modifier.clickable { onAlternateClicked() }
                             ) {
-                                Text("आज अवकाश ✓", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                                Text("आज अवकाश ✓", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color.White, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(5.dp))
-                HorizontalDivider(color = colorScheme.outlineVariant, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(color = Color(0xFFCBD5E1), thickness = 1.dp)
+                Spacer(modifier = Modifier.height(6.dp))
 
-                // 2. RATE PRESETS SELECTOR (1-Tap: ₹70, ₹65, ₹60, Custom)
+                // 3. RATE PRESETS SELECTOR
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text("रेट:", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurfaceVariant)
+                    Text("रेट:", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = DaylightInk)
                     RatePresets.forEach { rPreset ->
                         val isSel = item.applicableRate == rPreset
                         FilterChip(
                             selected = isSel,
                             onClick = { onRateSelected(rPreset) },
-                            label = { Text("₹%.0f".format(rPreset), fontSize = 11.5.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("₹%.0f".format(rPreset), fontSize = 12.sp, fontWeight = FontWeight.Black) },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = Color(0xFF15803D),
-                                selectedLabelColor = Color.White
+                                selectedContainerColor = DaylightEmerald,
+                                selectedLabelColor = Color.White,
+                                containerColor = Color(0xFFF1F5F9),
+                                labelColor = DaylightInk
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSel,
+                                borderColor = DaylightBorder,
+                                selectedBorderColor = DaylightEmerald
                             ),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(30.dp)
+                            modifier = Modifier.height(31.dp)
                         )
                     }
                     val isCustom = item.applicableRate !in RatePresets
@@ -627,14 +597,22 @@ fun DailyTaskRunnerCard(
                         },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = Color(0xFF0284C7),
-                            selectedLabelColor = Color.White
+                            selectedLabelColor = Color.White,
+                            containerColor = Color(0xFFF1F5F9),
+                            labelColor = DaylightInk
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isCustom,
+                            borderColor = DaylightBorder,
+                            selectedBorderColor = Color(0xFF0284C7)
                         ),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.height(30.dp)
+                        modifier = Modifier.height(31.dp)
                     )
                 }
 
-                // AI Smart Liters / Routine Predictor
+                // AI SMART SUGGESTION + MILK ANOMALY ALERT
                 val suggestedLiters: Double? = when {
                     item.suggestedMilkFromCash != null && item.suggestedMilkFromCash > 0 -> item.suggestedMilkFromCash
                     item.smartRoutineSuggestedLiters != null && item.smartRoutineSuggestedLiters != milkVal -> item.smartRoutineSuggestedLiters
@@ -642,36 +620,54 @@ fun DailyTaskRunnerCard(
                     else -> null
                 }
 
-                if (suggestedLiters != null) {
+                if (suggestedLiters != null || item.dudhAnomalyHint != null) {
                     Spacer(modifier = Modifier.height(5.dp))
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color(0xFFF3E8FF),
-                        border = BorderStroke(0.5.dp, Color(0xFFC084FC)),
-                        modifier = Modifier.clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onQuantityChanged("%.2f".format(Locale.US, suggestedLiters))
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.ElectricBolt, contentDescription = null, tint = Color(0xFF7E22CE), modifier = Modifier.size(12.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                "✨ AI सुझाव: %.2fL लागू करें".format(Locale.US, suggestedLiters),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF7E22CE)
-                            )
+                        if (suggestedLiters != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFF3E8FF),
+                                border = BorderStroke(1.dp, Color(0xFF9333EA)),
+                                modifier = Modifier.clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onQuantityChanged("%.2f".format(Locale.US, suggestedLiters))
+                                }
+                            ) {
+                                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.ElectricBolt, contentDescription = null, tint = Color(0xFF7E22CE), modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text("AI सुझाव: %.2fL".format(Locale.US, suggestedLiters), fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF6B21A8))
+                                }
+                            }
+                        }
+                        if (item.dudhAnomalyHint != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFFEF3C7),
+                                border = BorderStroke(1.dp, Color(0xFFD97706)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = item.dudhAnomalyHint,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF92400E),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // 3. MAIN MILK QUANTITY DISPLAY & INPUT
+                // 4. MILK QUANTITY INPUT & DEFAULT BUTTON
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -683,12 +679,16 @@ fun DailyTaskRunnerCard(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         prefix = { Text("🥛 ", fontSize = 15.sp) },
-                        suffix = { Text("L", fontWeight = FontWeight.Black, color = colorScheme.primary, fontSize = 17.sp) },
-                        textStyle = TextStyle(fontSize = 21.sp, fontWeight = FontWeight.Black, color = colorScheme.onSurface, textAlign = TextAlign.Center),
+                        suffix = { Text("L", fontWeight = FontWeight.Black, color = DaylightEmerald, fontSize = 17.sp) },
+                        textStyle = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Black, color = DaylightInk, textAlign = TextAlign.Center),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = DaylightEmerald,
+                            unfocusedBorderColor = DaylightBorder,
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color(0xFFF8FAFC)
+                        ),
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
+                        modifier = Modifier.weight(1f).height(52.dp)
                     )
 
                     OutlinedButton(
@@ -696,36 +696,31 @@ fun DailyTaskRunnerCard(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onQuantityChanged("%.2f".format(Locale.US, item.customer.defaultLiters))
                         },
+                        border = BorderStroke(1.2.dp, DaylightBorder),
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.height(52.dp)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("डिफ़ॉल्ट", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
-                            Text("%.1fL".format(Locale.US, item.customer.defaultLiters), fontSize = 12.sp, fontWeight = FontWeight.Black, color = colorScheme.primary)
+                            Text("डिफ़ॉल्ट", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = DaylightMuted)
+                            Text("%.1fL".format(Locale.US, item.customer.defaultLiters), fontSize = 12.5.sp, fontWeight = FontWeight.Black, color = DaylightInk)
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // 3.1 DUAL-COLUMN +/- MATRIX
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                // MILK +/- MATRIX
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         MinusSteps.forEach { (stepQty, stepLabel) ->
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFFFFF1F2),
-                                border = BorderStroke(1.2.dp, Color(0xFFFECDD3)),
+                                color = Color(0xFFFEE2E2),
+                                border = BorderStroke(1.2.dp, Color(0xFFEF4444)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(36.dp)
+                                    .height(38.dp)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         val nextVal = (milkVal - stepQty).coerceAtLeast(0.0)
@@ -733,24 +728,20 @@ fun DailyTaskRunnerCard(
                                     }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(stepLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFBE123C))
+                                    Text(stepLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = DaylightCrimson)
                                 }
                             }
                         }
                     }
-
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         PlusSteps.forEach { (stepQty, stepLabel) ->
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFFF0FDF4),
-                                border = BorderStroke(1.2.dp, Color(0xFFBBF7D0)),
+                                color = Color(0xFFDCFCE7),
+                                border = BorderStroke(1.2.dp, DaylightEmerald),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(36.dp)
+                                    .height(38.dp)
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         val nextVal = milkVal + stepQty
@@ -758,7 +749,7 @@ fun DailyTaskRunnerCard(
                                     }
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(stepLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                                    Text(stepLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = DaylightEmerald)
                                 }
                             }
                         }
@@ -767,82 +758,72 @@ fun DailyTaskRunnerCard(
 
                 Spacer(modifier = Modifier.height(7.dp))
 
-                // 4. ACCOUNTING GRID (4 Distinct Boxes)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                // 5. 4 DAYLIGHT ACCOUNTING BOXES
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     AccountingBox(
                         title = "आज बिल",
                         amount = todayBillVal,
-                        bg = Color(0xFFEFF6FF),
-                        border = Color(0xFFBFDBFE),
-                        textColor = Color(0xFF1E40AF),
+                        bg = Color(0xFFDBEAFE),
+                        border = Color(0xFF3B82F6),
+                        textColor = Color(0xFF1E3A8A),
                         onClick = onBillEditClicked,
                         modifier = Modifier.weight(1f)
                     )
                     AccountingBox(
                         title = "पुराना PBS",
                         amount = existingPbs,
-                        bg = if (existingPbs > 0) Color(0xFFFFF7ED) else colorScheme.surfaceVariant,
-                        border = if (existingPbs > 0) Color(0xFFFED7AA) else colorScheme.outlineVariant,
-                        textColor = if (existingPbs > 0) Color(0xFFC2410C) else colorScheme.onSurfaceVariant,
+                        bg = if (existingPbs > 0) Color(0xFFFFEDD5) else Color(0xFFF1F5F9),
+                        border = if (existingPbs > 0) Color(0xFFF97316) else DaylightBorder,
+                        textColor = if (existingPbs > 0) Color(0xFF9A3412) else DaylightInk,
                         onClick = onPbsEditClicked,
                         modifier = Modifier.weight(1f)
                     )
                     AccountingBox(
                         title = "कुल देय",
                         amount = totalRequiredVal,
-                        bg = Color(0xFFF8FAFC),
-                        border = Color(0xFFCBD5E1),
-                        textColor = Color(0xFF0F172A),
+                        bg = Color(0xFFF1F5F9),
+                        border = Color(0xFF64748B),
+                        textColor = DaylightInk,
                         onClick = onDueEditClicked,
                         modifier = Modifier.weight(1f)
                     )
                     AccountingBox(
                         title = "एडवांस",
                         amount = existingAdvance,
-                        bg = if (existingAdvance > 0) Color(0xFFF0FDF4) else colorScheme.surfaceVariant,
-                        border = if (existingAdvance > 0) Color(0xFFBBF7D0) else colorScheme.outlineVariant,
-                        textColor = if (existingAdvance > 0) Color(0xFF15803D) else colorScheme.onSurfaceVariant,
+                        bg = if (existingAdvance > 0) Color(0xFFDCFCE7) else Color(0xFFF1F5F9),
+                        border = if (existingAdvance > 0) DaylightEmerald else DaylightBorder,
+                        textColor = if (existingAdvance > 0) DaylightEmerald else DaylightInk,
                         onClick = onAdvanceEditClicked,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
                 if (item.prevDue > 500) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFFFFBEB),
-                        border = BorderStroke(1.dp, Color(0xFFFDE68A)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPoliteReminderClicked() }
+                        color = Color(0xFFFEF3C7),
+                        border = BorderStroke(1.2.dp, Color(0xFFD97706)),
+                        modifier = Modifier.fillMaxWidth().clickable { onPoliteReminderClicked() }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Chat, contentDescription = null, tint = Color(0xFFB45309), modifier = Modifier.size(13.dp))
+                                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = Color(0xFF92400E), modifier = Modifier.size(13.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    "💡 विनम्र तकादा (पिछला बकाया ₹%.0f)".format(item.prevDue),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF92400E)
-                                )
+                                Text("💡 विनम्र तकादा (पिछला बकाया ₹%.0f)".format(item.prevDue), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF78350F))
                             }
-                            Text("तकादा ➔", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
+                            Text("तकादा ➔", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF92400E))
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(7.dp))
 
-                // 5. REAL SPLIT CASH + ONLINE/UPI PAYMENT INPUTS
+                // 6. PURE CASH-FIRST ADDITIVE CONTROLS (No UPI clutter!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -850,212 +831,167 @@ fun DailyTaskRunnerCard(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFFEE2E2),
+                        border = BorderStroke(1.2.dp, Color(0xFFEF4444)),
+                        modifier = Modifier
+                            .width(44.dp)
+                            .fillMaxHeight()
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAddCashDelta(cashReceivedVal, -10.0)
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("-10", fontSize = 12.sp, fontWeight = FontWeight.Black, color = DaylightCrimson)
+                        }
+                    }
+
                     OutlinedTextField(
                         value = item.currentCashInput,
                         onValueChange = onCashChanged,
-                        placeholder = { Text("0", fontSize = 14.sp, color = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) },
-                        label = { Text("💵 नकद (₹)", fontSize = 10.sp) },
+                        placeholder = { Text("0", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = DaylightMuted.copy(alpha = 0.6f)) },
+                        label = { Text("💵 नकद (₹)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
                         singleLine = true,
                         trailingIcon = {
                             if (item.currentCashInput.isNotBlank()) {
-                                IconButton(onClick = { onCashChanged("") }, modifier = Modifier.size(20.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear Cash", modifier = Modifier.size(14.dp))
+                                IconButton(onClick = { onCashChanged("") }, modifier = Modifier.size(22.dp)) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear Cash", tint = DaylightInk, modifier = Modifier.size(15.dp))
                                 }
                             }
                         },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Black, color = Color(0xFF15803D)),
+                        textStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Black, color = DaylightEmerald),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = DaylightEmerald,
+                            unfocusedBorderColor = DaylightBorder,
+                            focusedContainerColor = Color.White,
+                            unfocusedContainerColor = Color(0xFFF8FAFC)
+                        ),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .fillMaxHeight()
+                        modifier = Modifier.weight(1.3f).fillMaxHeight()
                     )
 
-                    OutlinedTextField(
-                        value = item.currentOnlineInput,
-                        onValueChange = onOnlineCashChanged,
-                        placeholder = { Text("0", fontSize = 14.sp, color = colorScheme.onSurfaceVariant.copy(alpha = 0.5f)) },
-                        label = { Text("📲 UPI/ऑनलाइन", fontSize = 10.sp) },
-                        singleLine = true,
-                        trailingIcon = {
-                            if (item.currentOnlineInput.isNotBlank()) {
-                                IconButton(onClick = { onOnlineCashChanged("") }, modifier = Modifier.size(20.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear Online", modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Black, color = Color(0xFF1D4ED8)),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .fillMaxHeight()
-                    )
-
-                    // [⚡ चुकता]
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = Color(0xFFDCFCE7),
-                        border = BorderStroke(1.5.dp, Color(0xFF22C55E)),
+                        border = BorderStroke(1.2.dp, DaylightEmerald),
                         modifier = Modifier
-                            .weight(0.95f)
+                            .width(44.dp)
+                            .fillMaxHeight()
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAddCashDelta(cashReceivedVal, 10.0)
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("+10", fontSize = 12.sp, fontWeight = FontWeight.Black, color = DaylightEmerald)
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFDCFCE7),
+                        border = BorderStroke(1.5.dp, DaylightEmerald),
+                        modifier = Modifier
+                            .weight(0.9f)
                             .fillMaxHeight()
                             .clickable {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onOnlineCashChanged("")
                                 onCashChanged("%.0f".format(Locale.US, exactPayableAmt))
                             }
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 4.dp),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("⚡ चुकता", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
-                            Text("₹${exactPayableAmt.toInt()}", fontSize = 12.5.sp, fontWeight = FontWeight.Black, color = Color(0xFF15803D))
+                            Text("⚡ चुकता", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = DaylightEmerald)
+                            Text("₹${exactPayableAmt.toInt()}", fontSize = 13.sp, fontWeight = FontWeight.Black, color = DaylightEmerald)
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(5.dp))
 
-                // Quick Cash Presets
+                // ADDITIVE CASH PRESETS (+₹10, +₹20, +₹50, +₹100, +₹200, +₹500 — tapping ₹50 twice = ₹100!)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 2.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    CashPresets.forEach { pVal ->
-                        val isCurrentVal = item.currentCashInput == pVal
+                    AdditiveCashPresets.forEach { addAmt ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isCurrentVal) Color(0xFF15803D) else colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, if (isCurrentVal) Color(0xFF15803D) else colorScheme.outlineVariant),
+                            color = Color(0xFFF1F5F9),
+                            border = BorderStroke(1.2.dp, DaylightBorder),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(30.dp)
+                                .height(34.dp)
                                 .clickable {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onCashChanged(pVal)
+                                    onAddCashDelta(cashReceivedVal, addAmt)
                                 }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    "₹$pVal",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isCurrentVal) Color.White else colorScheme.onSurface
+                                    text = "+₹${addAmt.toInt()}",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = DaylightInk
                                 )
                             }
                         }
                     }
                 }
 
-                // Dynamic UPI QR, 50/50 Split Pay, and 100% UPI Row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFF3E8FF),
-                        border = BorderStroke(1.dp, Color(0xFFD8B4FE)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(31.dp)
-                            .clickable { onQrClicked() }
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.QrCode, contentDescription = null, tint = Color(0xFF7E22CE), modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("UPI QR", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7E22CE))
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFEFF6FF),
-                        border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(31.dp)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSplitHalfClicked(todayBillVal)
-                            }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("💵 50% + 📲 50% UPI", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E40AF))
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFDBEAFE),
-                        border = BorderStroke(1.dp, Color(0xFF93C5FD)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(31.dp)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onFullOnlineClicked(exactPayableAmt)
-                            }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text("📲 पूरा UPI", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1D4ED8))
-                        }
-                    }
-                }
-
-                // 6. NET STATUS SUMMARY
+                // 7. NET STATUS SUMMARY
                 Spacer(modifier = Modifier.height(6.dp))
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = when {
-                        advanceRemainingVal > 0 -> Color(0xFFF0FDF4)
-                        remainingDueVal > 0 -> Color(0xFFFEF2F2)
-                        else -> Color(0xFFF8FAFC)
+                        advanceRemainingVal > 0 -> Color(0xFFDCFCE7)
+                        remainingDueVal > 0 -> Color(0xFFFEE2E2)
+                        else -> Color(0xFFDCFCE7)
                     },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            advanceRemainingVal > 0 -> DaylightEmerald
+                            remainingDueVal > 0 -> Color(0xFFEF4444)
+                            else -> DaylightEmerald
+                        }
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (advanceRemainingVal > 0) {
-                            Text("बचा एडवांस: ₹%.0f (अगले बिल में जमा)".format(advanceRemainingVal), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                            Text("बचा एडवांस: ₹%.0f (अगले बिल में जमा)".format(advanceRemainingVal), fontSize = 12.sp, fontWeight = FontWeight.Black, color = DaylightEmerald)
                         } else if (remainingDueVal > 0) {
-                            Text("बाकी बकाया: ₹%.0f".format(remainingDueVal), fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+                            Text("बाकी बकाया: ₹%.0f".format(remainingDueVal), fontSize = 12.sp, fontWeight = FontWeight.Black, color = DaylightCrimson)
                         } else {
-                            Text("हिसाब बराबर ✓", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
+                            Text("हिसाब बराबर ✓", fontSize = 12.sp, fontWeight = FontWeight.Black, color = DaylightEmerald)
                         }
 
                         if (item.suggestedMilkFromCash != null) {
                             Text(
                                 "💡 जमा = %.2fL".format(item.suggestedMilkFromCash),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colorScheme.primary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color(0xFF1D4ED8),
                                 modifier = Modifier.clickable { onUseSuggestedMilk(item.suggestedMilkFromCash) }
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(9.dp))
 
-                // 7. BIG ACTION BUTTONS ROW (Naga + Skip + Deliver + WhatsApp)
+                // 8. BIG DAYLIGHT ACTION BUTTONS ROW (Naga + Skip + Deliver + WhatsApp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1064,53 +1000,47 @@ fun DailyTaskRunnerCard(
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (item.isNaga) Color(0xFFDC2626) else Color(0xFFFEE2E2),
-                        border = BorderStroke(1.5.dp, if (item.isNaga) Color(0xFF991B1B) else Color(0xFFEF4444)),
+                        border = BorderStroke(1.5.dp, if (item.isNaga) Color(0xFF7F1D1D) else Color(0xFFDC2626)),
                         modifier = Modifier
                             .weight(0.28f)
-                            .height(52.dp)
+                            .height(54.dp)
                             .clickable { onNagaClicked() }
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "नागा", tint = if (item.isNaga) Color.White else Color(0xFFDC2626), modifier = Modifier.size(16.dp))
-                            Text(if (item.isNaga) "नागा ✓" else "नागा", fontSize = 11.sp, fontWeight = FontWeight.Black, color = if (item.isNaga) Color.White else Color(0xFFB91C1C), maxLines = 1)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            Icon(Icons.Default.Close, contentDescription = "नागा", tint = if (item.isNaga) Color.White else DaylightCrimson, modifier = Modifier.size(17.dp))
+                            Text(if (item.isNaga) "नागा ✓" else "नागा", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = if (item.isNaga) Color.White else DaylightCrimson, maxLines = 1)
                         }
                     }
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, colorScheme.outlineVariant),
+                        color = Color(0xFFF1F5F9),
+                        border = BorderStroke(1.5.dp, DaylightBorder),
                         modifier = Modifier
                             .weight(0.28f)
-                            .height(52.dp)
+                            .height(54.dp)
                             .clickable { onSkipClicked() }
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Default.Schedule, contentDescription = "बाद में", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            Text("बाद में", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurfaceVariant, maxLines = 1)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                            Icon(Icons.Default.Schedule, contentDescription = "बाद में", tint = DaylightInk, modifier = Modifier.size(17.dp))
+                            Text("बाद में", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = DaylightInk, maxLines = 1)
                         }
                     }
 
                     Button(
                         onClick = onSaveClicked,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)),
+                        colors = ButtonDefaults.buttonColors(containerColor = DaylightEmerald),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(0.44f)
-                            .height(52.dp),
+                            .height(54.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
                             Text(
                                 text = if (item.isDone) "SAVED ✓" else "डिलीवर ✓",
-                                fontSize = 12.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.Black,
                                 color = Color.White
                             )
@@ -1119,9 +1049,9 @@ fun DailyTaskRunnerCard(
 
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFF25D366),
+                        color = Color(0xFF16A34A),
                         modifier = Modifier
-                            .size(52.dp)
+                            .size(54.dp)
                             .clickable { onWhatsAppReceiptClicked() }
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1130,18 +1060,112 @@ fun DailyTaskRunnerCard(
                     }
                 }
 
-                // 8. SAFE HORIZONTAL GESTURE HINT
                 Spacer(modifier = Modifier.height(5.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     Text(
                         text = "👈 बायां स्वाइप: अगला | दायां स्वाइप: पिछला 👉 | 👆👆 डबल-टैप: चुकता",
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DaylightMuted
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdvancedWeeklyTrackerCard(
+    weeklyHistory: List<DayHistoryPoint>,
+    summary: WeeklyCustomerSummary?,
+    onDayClicked: (Double) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFFF8FAFC),
+        border = BorderStroke(1.2.dp, DaylightBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "📅 7-DAY TRACKER",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    color = DaylightInk
+                )
+                if (summary != null) {
+                    Text(
+                        text = "कुल: %.1fL • औसत: %.1fL • नागा: %d".format(
+                            Locale.US,
+                            summary.totalLiters,
+                            summary.avgLiters,
+                            summary.nagaCount
+                        ),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF1E3A8A)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                weeklyHistory.forEach { day ->
+                    val bg = when {
+                        day.isNaga -> Color(0xFFFEE2E2)
+                        day.hasRecord && day.liters > 0 -> Color(0xFFDCFCE7)
+                        else -> Color.White
+                    }
+                    val border = when {
+                        day.isNaga -> Color(0xFFEF4444)
+                        day.hasRecord && day.liters > 0 -> DaylightEmerald
+                        else -> Color(0xFFCBD5E1)
+                    }
+                    val txtColor = when {
+                        day.isNaga -> DaylightCrimson
+                        day.hasRecord && day.liters > 0 -> DaylightEmerald
+                        else -> DaylightMuted
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = bg,
+                        border = BorderStroke(1.dp, border),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clickable(enabled = day.hasRecord && day.liters > 0 && !day.isNaga) {
+                                onDayClicked(day.liters)
+                            }
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp)
+                        ) {
+                            Text(
+                                text = day.dayLabel,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = DaylightMuted
+                            )
+                            Text(
+                                text = if (day.isNaga) "✕" else if (day.hasRecord) "%.1f".format(Locale.US, day.liters).removeSuffix(".0") + "L" else "—",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black,
+                                color = txtColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1161,9 +1185,9 @@ private fun AccountingBox(
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = bg,
-        border = BorderStroke(1.dp, border),
+        border = BorderStroke(1.3.dp, border),
         modifier = modifier
-            .height(58.dp)
+            .height(60.dp)
             .clickable(onClick = onClick)
     ) {
         Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)) {
@@ -1172,11 +1196,11 @@ private fun AccountingBox(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, color = textColor)
-                Text("✎", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = textColor)
+                Text(title, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = textColor)
+                Text("✎", fontSize = 10.sp, fontWeight = FontWeight.Black, color = textColor)
             }
             Spacer(modifier = Modifier.weight(1f))
-            Text("₹%.0f".format(amount), fontSize = 14.5.sp, fontWeight = FontWeight.Black, color = textColor)
+            Text("₹%.0f".format(amount), fontSize = 15.sp, fontWeight = FontWeight.Black, color = textColor)
         }
     }
 }

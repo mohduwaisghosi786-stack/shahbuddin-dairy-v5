@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -442,48 +443,42 @@ fun CustomerDetailScreen(
                         onClick = { showPaymentDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = colorScheme.primary),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1.1f)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1.2f)
                     ) {
                         Icon(Icons.Default.Payment, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("+ PAY", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    OutlinedButton(
-                        onClick = { showUpiQrDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.QrCode, contentDescription = null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("UPI QR", fontSize = 11.5.sp)
+                        Text("+ PAY", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     OutlinedButton(
                         onClick = { showReceiptDialog = true },
                         shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Receipt, contentDescription = null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text("RECEIPT", fontSize = 11.sp)
+                        Text("RECEIPT", fontSize = 11.sp, maxLines = 1)
                     }
 
                     OutlinedButton(
                         onClick = { showStatementDialog = true },
                         shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text("MONTH", fontSize = 11.sp)
+                        Text("MONTH", fontSize = 11.sp, maxLines = 1)
                     }
 
                     OutlinedButton(
                         onClick = { showEditDialog = true },
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(16.dp))
                     }
                 }
 

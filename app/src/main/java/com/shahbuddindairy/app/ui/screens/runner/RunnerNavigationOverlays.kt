@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,15 +22,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +57,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shahbuddindairy.app.ui.screens.DailyCustomerCardItem
 
+private val OverlayInk = Color(0xFF0F172A)
+private val OverlayMuted = Color(0xFF334155)
+private val OverlayBorder = Color(0xFF94A3B8)
+private val OverlayEmerald = Color(0xFF15803D)
+private val OverlayCrimson = Color(0xFFB91C1C)
+
 @Composable
 fun Runner2DFastScrubber(
     cards: List<DailyCustomerCardItem>,
@@ -63,7 +72,6 @@ fun Runner2DFastScrubber(
     modifier: Modifier = Modifier
 ) {
     if (cards.isEmpty()) return
-    val colorScheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var scrubberHeightPx by remember { mutableFloatStateOf(1f) }
     val latestCards by rememberUpdatedState(cards)
@@ -71,9 +79,9 @@ fun Runner2DFastScrubber(
     val latestOnScrub by rememberUpdatedState(onScrubbingCustomerChanged)
 
     Surface(
-        color = colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+        color = Color.White,
         shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
-        border = BorderStroke(1.2.dp, colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        border = BorderStroke(1.5.dp, OverlayBorder),
         shadowElevation = 4.dp,
         modifier = modifier
             .fillMaxHeight()
@@ -82,7 +90,6 @@ fun Runner2DFastScrubber(
             .onGloballyPositioned { layoutCoordinates ->
                 scrubberHeightPx = layoutCoordinates.size.height.toFloat().coerceAtLeast(1f)
             }
-            // Keyed on Unit so typing in card inputs never cancels an active scrub gesture
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -120,9 +127,7 @@ fun Runner2DFastScrubber(
             }
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(vertical = 6.dp),
+            modifier = Modifier.fillMaxSize().padding(vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -136,9 +141,9 @@ fun Runner2DFastScrubber(
                         .clip(CircleShape)
                         .background(
                             when {
-                                isCurrent -> colorScheme.primary
-                                card.isDone -> Color(0xFF15803D).copy(alpha = 0.25f)
-                                card.isNaga -> Color(0xFFDC2626).copy(alpha = 0.25f)
+                                isCurrent -> OverlayEmerald
+                                card.isDone -> Color(0xFFDCFCE7)
+                                card.isNaga -> Color(0xFFFEE2E2)
                                 else -> Color.Transparent
                             }
                         ),
@@ -147,8 +152,8 @@ fun Runner2DFastScrubber(
                     Text(
                         text = "${i + 1}",
                         fontSize = 9.sp,
-                        fontWeight = if (isCurrent) FontWeight.Black else FontWeight.Bold,
-                        color = if (isCurrent) Color.White else colorScheme.onSurfaceVariant
+                        fontWeight = FontWeight.Black,
+                        color = if (isCurrent) Color.White else OverlayInk
                     )
                 }
             }
@@ -159,9 +164,7 @@ fun Runner2DFastScrubber(
 @Composable
 fun RunnerScrubberHudCard(scrubItem: DailyCustomerCardItem) {
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(end = 36.dp),
+        modifier = Modifier.fillMaxSize().padding(end = 36.dp),
         contentAlignment = Alignment.CenterEnd
     ) {
         Surface(
@@ -177,12 +180,7 @@ fun RunnerScrubberHudCard(scrubItem: DailyCustomerCardItem) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "#${scrubItem.routeIndex + 1}",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color(0xFF38BDF8)
-                    )
+                    Text("#${scrubItem.routeIndex + 1}", fontSize = 18.sp, fontWeight = FontWeight.Black, color = Color(0xFF38BDF8))
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = when {
@@ -205,51 +203,19 @@ fun RunnerScrubberHudCard(scrubItem: DailyCustomerCardItem) {
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = scrubItem.customer.name,
-                    fontSize = 16.5.sp,
-                    fontWeight = FontWeight.Black,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(scrubItem.customer.name, fontSize = 16.5.sp, fontWeight = FontWeight.Black, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "🥛 ${scrubItem.customer.defaultLiters} L (${scrubItem.customer.milkType})",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE2E8F0)
-                    )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("🥛 ${scrubItem.customer.defaultLiters} L (${scrubItem.customer.milkType})", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE2E8F0))
                     if (scrubItem.prevDue > 0) {
-                        Text(
-                            text = "बकाया: ₹%.0f".format(scrubItem.prevDue),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color(0xFFF87171)
-                        )
+                        Text("बकाया: ₹%.0f".format(scrubItem.prevDue), fontSize = 13.sp, fontWeight = FontWeight.Black, color = Color(0xFFF87171))
                     } else if (scrubItem.prevDue < 0) {
-                        Text(
-                            text = "एडवांस: ₹%.0f".format(-scrubItem.prevDue),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color(0xFF4ADE80)
-                        )
+                        Text("एडवांस: ₹%.0f".format(-scrubItem.prevDue), fontSize = 13.sp, fontWeight = FontWeight.Black, color = Color(0xFF4ADE80))
                     }
                 }
                 if (scrubItem.customer.mohalla.isNotBlank()) {
                     Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = "📍 ${scrubItem.customer.mohalla}",
-                        fontSize = 11.5.sp,
-                        color = Color(0xFF94A3B8),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text("📍 ${scrubItem.customer.mohalla}", fontSize = 11.5.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -265,12 +231,22 @@ fun RunnerLeftCustomerDrawer(
 ) {
     BackHandler(onBack = onClose)
 
-    val colorScheme = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("ALL") }
+    var selectedMohalla by remember { mutableStateOf("ALL") }
 
-    val filteredCards = remember(cards, searchQuery, selectedFilter) {
+    val mohallaList = remember(cards) {
+        cards.map { it.customer.mohalla.trim() }
+            .filter { it.isNotBlank() }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key to it.value }
+    }
+
+    val filteredCards = remember(cards, searchQuery, selectedFilter, selectedMohalla) {
         cards.filter { item ->
             val matchesSearch = searchQuery.isBlank() ||
                 item.customer.name.contains(searchQuery, ignoreCase = true) ||
@@ -282,7 +258,8 @@ fun RunnerLeftCustomerDrawer(
                 "NAGA" -> item.isNaga
                 else -> true
             }
-            matchesSearch && matchesFilter
+            val matchesMohalla = selectedMohalla == "ALL" || item.customer.mohalla.trim().equals(selectedMohalla, ignoreCase = true)
+            matchesSearch && matchesFilter && matchesMohalla
         }
     }
 
@@ -297,32 +274,19 @@ fun RunnerLeftCustomerDrawer(
             .clickable { onClose() }
     ) {
         Surface(
-            color = colorScheme.surface,
+            color = Color.White,
             shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
             shadowElevation = 16.dp,
             modifier = Modifier
                 .fillMaxHeight()
-                .fillMaxWidth(0.78f)
+                .fillMaxWidth(0.82f)
                 .clickable(enabled = false) {}
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "ग्राहक सूची (${cards.size})",
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.Black,
-                        color = colorScheme.onSurface
-                    )
+            Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("ग्राहक सूची (${filteredCards.size}/${cards.size})", fontSize = 15.5.sp, fontWeight = FontWeight.Black, color = OverlayInk)
                     IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = OverlayInk, modifier = Modifier.size(18.dp))
                     }
                 }
 
@@ -356,30 +320,47 @@ fun RunnerLeftCustomerDrawer(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     filterTabs.forEach { (fKey, fLabel) ->
                         val isSel = selectedFilter == fKey
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = if (isSel) colorScheme.primary else colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { selectedFilter = fKey }
+                            color = if (isSel) OverlayEmerald else Color(0xFFF1F5F9),
+                            border = BorderStroke(1.dp, if (isSel) OverlayEmerald else OverlayBorder),
+                            modifier = Modifier.weight(1f).clickable { selectedFilter = fKey }
                         ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 5.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = fLabel,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSel) Color.White else colorScheme.onSurface
-                                )
+                            Box(modifier = Modifier.padding(vertical = 5.dp), contentAlignment = Alignment.Center) {
+                                Text(fLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (isSel) Color.White else OverlayInk)
                             }
+                        }
+                    }
+                }
+
+                // 1-TAP MOHALLA FILTER CHIPS
+                if (mohallaList.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedMohalla == "ALL",
+                            onClick = { selectedMohalla = "ALL" },
+                            label = { Text("सभी मोहल्ले", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF0284C7), selectedLabelColor = Color.White, containerColor = Color.White, labelColor = OverlayInk),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.height(28.dp)
+                        )
+                        mohallaList.forEach { (mName, mCount) ->
+                            val mSel = selectedMohalla.equals(mName, ignoreCase = true)
+                            FilterChip(
+                                selected = mSel,
+                                onClick = { selectedMohalla = if (mSel) "ALL" else mName },
+                                label = { Text("$mName ($mCount)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
+                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = Color(0xFF0284C7), selectedLabelColor = Color.White, containerColor = Color.White, labelColor = OverlayInk),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.height(28.dp)
+                            )
                         }
                     }
                 }
@@ -387,70 +368,68 @@ fun RunnerLeftCustomerDrawer(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    itemsIndexed(
-                        items = filteredCards,
-                        key = { _, item -> item.customer.id }
-                    ) { _, item ->
+                    itemsIndexed(items = filteredCards, key = { _, item -> item.customer.id }) { _, item ->
                         val isCurrent = item.customer.id == currentItemId
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = when {
-                                isCurrent -> colorScheme.primaryContainer
+                                isCurrent -> Color(0xFFDCFCE7)
                                 item.isDone -> Color(0xFFF0FDF4)
                                 item.isNaga -> Color(0xFFFEF2F2)
-                                else -> colorScheme.surfaceContainerLow
+                                else -> Color(0xFFF8FAFC)
                             },
-                            border = BorderStroke(
-                                if (isCurrent) 1.5.dp else 0.5.dp,
-                                if (isCurrent) colorScheme.primary else colorScheme.outlineVariant
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectCustomer(item.customer.id)
-                                    onClose()
-                                }
+                            border = BorderStroke(if (isCurrent) 1.5.dp else 1.dp, if (isCurrent) OverlayEmerald else OverlayBorder),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectCustomer(item.customer.id)
+                                onClose()
+                            }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(
-                                    modifier = Modifier
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                item.isDone -> Color(0xFF15803D)
-                                                item.isNaga -> Color(0xFFDC2626)
-                                                else -> Color(0xFF9CA3AF)
-                                            }
-                                        )
+                                    modifier = Modifier.size(9.dp).clip(CircleShape).background(
+                                        when {
+                                            item.isDone -> OverlayEmerald
+                                            item.isNaga -> OverlayCrimson
+                                            else -> Color(0xFF64748B)
+                                        }
+                                    )
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "#${item.routeIndex + 1} ${item.customer.name}",
                                         fontSize = 12.5.sp,
-                                        fontWeight = if (isCurrent) FontWeight.Black else FontWeight.Bold,
-                                        color = if (isCurrent) colorScheme.primary else colorScheme.onSurface
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = OverlayInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "${item.customer.mohalla} • ${item.customer.defaultLiters}L",
                                         fontSize = 10.5.sp,
-                                        color = colorScheme.onSurfaceVariant
+                                        fontWeight = FontWeight.Medium,
+                                        color = OverlayMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (item.isDone) {
-                                    Text("✓", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF15803D))
-                                } else if (item.isNaga) {
-                                    Text("✕", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFDC2626))
+
+                                // Due / Advance Balance Pill
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (item.remainingDue > 0) {
+                                        Text("बाकी ₹%.0f".format(item.remainingDue), fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = OverlayCrimson)
+                                    } else if (item.advance > 0) {
+                                        Text("एडवांस ₹%.0f".format(item.advance), fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = OverlayEmerald)
+                                    }
+                                    if (item.isDone) {
+                                        Text("✓ DONE", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = OverlayEmerald)
+                                    } else if (item.isNaga) {
+                                        Text("✕ नागा", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = OverlayCrimson)
+                                    }
                                 }
                             }
                         }

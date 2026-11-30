@@ -38,19 +38,14 @@ data class DairyAiIntentResult(
     val hindiReplyPreview: String = "",
     val clarificationQuestion: String? = null,
     val confidence: Float = 0.5f,
-    val isFallbackLocal: Boolean = false
+    val isFallbackLocal: Boolean = true
 )
 
 /**
- * Hybrid AI Service for Shahbuddin Dairy:
- * 1. Runs 0ms deterministic offline NLP (`DairyAiMunshiEngine`) first.
- * 2. When input is ambiguous/low-confidence and Private Tailscale AI (`Qwen2.5-3B`) is enabled,
- *    enhances parsing asynchronously with automatic offline fallback.
- * 3. All monetary math runs deterministically via `CalculationEngine`.
+ * 100% In-House, Zero-Network, Zero-Latency Offline AI Service for Shahbuddin Dairy.
+ * Uses DairyAiMunshiEngine for Hindi/Hinglish voice/text parsing and CalculationEngine for deterministic math.
  */
-class DairyAiService(context: Context) {
-
-    private val apiClient = PrivateAiApiClient(context)
+class DairyAiService(@Suppress("UNUSED_PARAMETER") context: Context) {
 
     fun parseLocalFast(
         input: String,
@@ -59,8 +54,6 @@ class DairyAiService(context: Context) {
     ): DairyAiMunshiCommand {
         val local = DairyAiMunshiEngine.parseInput(input, customers)
         if (local.matchedCustomer != null || activeCustomer == null) return local
-        // If command didn't specify a customer name (e.g. "2.5 liter 100 online" or "चुकता"),
-        // bind it to the currently visible Runner customer when an action or value was detected.
         val hasPayload = local.isNaga || local.liters != null || local.cash != null ||
             local.onlineCash != null || local.voiceAction != RunnerVoiceAction.NONE
         return if (hasPayload && local.customerNameQuery.isBlank()) {
@@ -73,61 +66,22 @@ class DairyAiService(context: Context) {
         }
     }
 
-    /**
-     * Hybrid parse: returns fast offline result immediately via callback, then optionally refines
-     * via Private Tailscale AI if enabled and local confidence is low.
-     */
     suspend fun parseHybridCommand(
         input: String,
         customers: List<CustomerEntity>,
         activeCustomer: CustomerEntity? = null
-    ): AiParseResult = withContext(Dispatchers.IO) {
-        val trimmed = input.trim()
-        val fastCmd = parseLocalFast(trimmed, customers, activeCustomer)
-
-        // Skip remote call for pure runner navigation commands or clear high-confidence offline matches
-        if (fastCmd.voiceAction != RunnerVoiceAction.NONE || !apiClient.isAiEnabled) {
-            return@withContext AiParseResult.Fallback(
-                command = fastCmd,
-                reason = if (apiClient.isAiEnabled) "0ms लोकल स्मार्ट AI" else "ऑफ़लाइन मोड"
-            )
-        }
-
-        if (fastCmd.matchedCustomer != null && fastCmd.confidence >= 0.90f &&
-            (fastCmd.liters != null || fastCmd.cash != null || fastCmd.onlineCash != null || fastCmd.isNaga)
-        ) {
-            return@withContext AiParseResult.Fallback(
-                command = fastCmd,
-                reason = "0ms लोकल स्मार्ट AI"
-            )
-        }
-
-        when (val remote = apiClient.parseDairyInstruction(trimmed, customers)) {
-            is AiParseResult.Success -> {
-                val mergedCustomer = remote.command.matchedCustomer ?: fastCmd.matchedCustomer ?: activeCustomer
-                val mergedCmd = remote.command.copy(
-                    matchedCustomer = mergedCustomer,
-                    liters = remote.command.liters ?: fastCmd.liters,
-                    cash = remote.command.cash ?: fastCmd.cash,
-                    onlineCash = remote.command.onlineCash ?: fastCmd.onlineCash
-                )
-                AiParseResult.Success(
-                    command = mergedCmd,
-                    serverModel = remote.serverModel,
-                    rawServerResponse = remote.rawServerResponse
-                )
-            }
-            is AiParseResult.Fallback -> AiParseResult.Fallback(
-                command = fastCmd,
-                reason = remote.reason
-            )
-        }
+    ): AiParseResult = withContext(Dispatchers.Default) {
+        val fastCmd = parseLocalFast(input.trim(), customers, activeCustomer)
+        AiParseResult.Fallback(
+            command = fastCmd,
+            reason = "100% ऑफ़लाइन स्मार्ट मुंशी"
+        )
     }
 
     suspend fun processInstruction(
         input: String,
         customers: List<CustomerEntity>
-    ): DairyAiIntentResult = withContext(Dispatchers.IO) {
+    ): DairyAiIntentResult = withContext(Dispatchers.Default) {
         val trimmed = input.trim()
         if (trimmed.isBlank()) {
             return@withContext DairyAiIntentResult(
@@ -139,11 +93,7 @@ class DairyAiService(context: Context) {
             )
         }
 
-        val result = parseHybridCommand(trimmed, customers)
-        val cmd = when (result) {
-            is AiParseResult.Success -> result.command
-            is AiParseResult.Fallback -> result.command
-        }
+        val cmd = parseLocalFast(trimmed, customers)
         val customer = cmd.matchedCustomer
         val rate = customer?.ratePerLiter ?: 60.0
         val bill = if (cmd.isNaga) 0.0 else if (cmd.liters != null) CalculationEngine.round2(cmd.liters * rate) else null
@@ -171,7 +121,7 @@ class DairyAiService(context: Context) {
             hindiReplyPreview = cmd.explanationHindi,
             clarificationQuestion = if (customer == null && cmd.customerNameQuery.isNotBlank()) "ग्राहक की पुष्टि करें" else null,
             confidence = cmd.confidence,
-            isFallbackLocal = result is AiParseResult.Fallback
+            isFallbackLocal = true
         )
     }
 }

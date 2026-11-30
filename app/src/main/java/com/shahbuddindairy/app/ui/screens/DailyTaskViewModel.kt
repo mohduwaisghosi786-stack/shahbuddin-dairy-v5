@@ -14,6 +14,7 @@ import com.shahbuddindairy.app.ai.DairyAiMunshiCommand
 import com.shahbuddindairy.app.ai.DairyAiPredictor
 import com.shahbuddindairy.app.ai.DayHistoryPoint
 import com.shahbuddindairy.app.ai.DemandForecast
+import com.shahbuddindairy.app.ai.WeeklyCustomerSummary
 import com.shahbuddindairy.app.data.model.CustomerEntity
 import com.shahbuddindairy.app.data.model.CustomerNoteEntity
 import com.shahbuddindairy.app.data.model.DeliveryEntity
@@ -104,7 +105,9 @@ data class DailyCustomerCardItem(
     val currentOnlineInput: String = "",
     val paidOnlineAmount: Double = 0.0,
     val smartRoutineSuggestedLiters: Double? = null,
-    val isSkippedLater: Boolean = false
+    val isSkippedLater: Boolean = false,
+    val weeklySummary: WeeklyCustomerSummary? = null,
+    val dudhAnomalyHint: String? = null
 )
 
 @Immutable
@@ -145,7 +148,11 @@ data class DailyTaskUiState(
     val totalOnlineCollected: Double = 0.0,
     val alternateOffCount: Int = 0,
     val totalCustomerAdvance: Double = 0.0,
-    val skippedCustomerIds: List<Long> = emptyList()
+    val skippedCustomerIds: List<Long> = emptyList(),
+    val isAutoStockCalculated: Boolean = true,
+    val autoStockSampleDays: Int = 0,
+    val todaySeparateDuePayments: Double = 0.0,
+    val topPendingDueCustomers: List<DailyCustomerCardItem> = emptyList()
 )
 
 class DailyTaskViewModel(application: Application) : AndroidViewModel(application) {
@@ -175,14 +182,11 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
     private val _onlineInputs = MutableStateFlow<Map<Long, String>>(emptyMap())
     private val _skippedCustomerIds = MutableStateFlow<List<Long>>(emptyList())
 
-    // Debounce timestamp for one-tap payments to prevent duplicates
     private var lastPaymentActionTime = 0L
 
-    // Safe pending confirmation dialog item
     private val _pendingConfirmItem = MutableStateFlow<DailyCustomerCardItem?>(null)
     val pendingConfirmItem: StateFlow<DailyCustomerCardItem?> = _pendingConfirmItem.asStateFlow()
 
-    // Smart Runner: Auto Next & Position Memory (strictly stores immutable customerId)
     private val _autoNextEnabled = MutableStateFlow(true)
     val autoNextEnabled: StateFlow<Boolean> = _autoNextEnabled.asStateFlow()
 
@@ -250,6 +254,7 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         val yesterdayDelivery: DeliveryEntity?,
         val paymentRisk: CustomerPaymentRisk?,
         val weeklyHistory: List<DayHistoryPoint>,
+        val weeklySummary: WeeklyCustomerSummary,
         val smartRoutineLiters: Double?
     )
 
@@ -257,17 +262,19 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         val date: String,
         val activeCustomers: List<CustomerEntity>,
         val todayDeliveries: Map<Long, DeliveryEntity>,
+        val todaySeparatePaymentsTotal: Double,
         val profiles: Map<Long, CustomerProfile>,
         val totalMarketDue: Double,
         val totalCustomerAdvance: Double,
         val totalPbsPending: Double,
         val routes: List<RouteEntity>,
-        val buffaloOpening: Double = 75.0,
-        val cowOpening: Double = 10.0,
-        val tomorrowForecast: DemandForecast? = null
+        val buffaloOpening: Double,
+        val cowOpening: Double,
+        val isAutoStock: Boolean,
+        val autoStockDays: Int,
+        val tomorrowForecast: DemandForecast?
     )
 
-    // Pre-indexed base data flow: queries DB and builds O(1) lookup structures on Dispatchers.IO
     private val baseDataFlow = combine(
         _selectedDate,
         repository.getAllActiveCustomers(),
@@ -285,8 +292,15 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
 
             val deliveriesByCust = allDeliveries.groupBy { it.customerId }
             val paymentsByCust = allPayments.groupBy { it.customerId }
-            val pinnedNotesMap = allNotes.filter { it.isPinned }.associateBy { it.customerId }
-            val notesCountMap = allNotes.groupingBy { it.customerId }.eachCount()
+
+            // Only pin genuine delivery/instruction notes (hide legacy auto-generated Payment notes from card banner)
+            val pinnedNotesMap = allNotes
+                .filter { it.isPinned && !it.category.equals("Payment", ignoreCase = true) }
+                .associateBy { it.customerId }
+            val notesCountMap = allNotes
+                .filter { !it.category.equals("Payment", ignoreCase = true) }
+                .groupingBy { it.customerId }
+                .eachCount()
 
             val pbsMap = HashMap<Long, Double>(pbsSettings.size)
             for (s in pbsSettings) {
@@ -297,6 +311,10 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                     }
                 }
             }
+
+            val todaySeparatePayments = allPayments
+                .filter { !it.isVoid && it.date == date && it.amount > 0.0 && !it.paymentMode.contains("Adjustment", ignoreCase = true) }
+                .sumOf { it.amount }
 
             val yesterdayStr = CalculationEngine.prevDayStr(date)
             val activeCustomers = customers.filter { it.isArchived == 0 }
@@ -325,6 +343,7 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                 val yDeliv = custDelivs.firstOrNull { it.date == yesterdayStr && !it.isVoid }
                 val risk = DairyAiPredictor.evaluatePaymentRiskForCustomer(c, currentBal, custDelivs)
                 val weeklyHistory = DairyAiPredictor.get7DayHistoryForCustomer(date, custDelivs)
+                val weeklySummary = DairyAiPredictor.summarize7DayHistory(weeklyHistory)
                 val smartRoutine = DairyAiPredictor.suggestSmartRoutineLiters(c, custDelivs, date)
 
                 profileMap[c.id] = CustomerProfile(
@@ -337,12 +356,20 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                     yesterdayDelivery = yDeliv,
                     paymentRisk = risk,
                     weeklyHistory = weeklyHistory,
+                    weeklySummary = weeklySummary,
                     smartRoutineLiters = smartRoutine
                 )
             }
 
-            val bufOpening = repository.getSetting("inv_opening_buffalo_$date")?.toDoubleOrNull() ?: 75.0
-            val cowOpening = repository.getSetting("inv_opening_cow_$date")?.toDoubleOrNull() ?: 10.0
+            // 30-day average + 2L buffer auto opening stock unless manually overridden for this date
+            val manualBuf = repository.getSetting("inv_opening_buffalo_$date")?.toDoubleOrNull()
+            val manualCow = repository.getSetting("inv_opening_cow_$date")?.toDoubleOrNull()
+            val autoStock = DairyAiPredictor.calculate30DayAutoOpeningStock(allDeliveries, date, bufferPerTypeLiters = 2.0)
+
+            val bufOpening = manualBuf ?: autoStock.buffaloLiters
+            val cowOpening = manualCow ?: autoStock.cowLiters
+            val isAutoStock = manualBuf == null && manualCow == null
+
             val tomorrowStr = CalculationEngine.nextDayStr(date)
             val tomorrowForecast = DairyAiPredictor.forecastTomorrowDemand(activeCustomers, allDeliveries, tomorrowStr)
 
@@ -350,6 +377,7 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                 date = date,
                 activeCustomers = activeCustomers,
                 todayDeliveries = todayDelivMap,
+                todaySeparatePaymentsTotal = CalculationEngine.round2(todaySeparatePayments),
                 profiles = profileMap,
                 totalMarketDue = marketDue,
                 totalCustomerAdvance = totalAdvance,
@@ -357,6 +385,8 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                 routes = allRoutes,
                 buffaloOpening = bufOpening,
                 cowOpening = cowOpening,
+                isAutoStock = isAutoStock,
+                autoStockDays = autoStock.sampleDaysCount,
                 tomorrowForecast = tomorrowForecast
             )
         }
@@ -394,7 +424,6 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         InputState(q, c, o, s)
     }
 
-    // Zero-lag UI state: O(1) per-customer calculation on Dispatchers.Default (0 DB queries, 0 date parsing on keystroke)
     val uiState: StateFlow<DailyTaskUiState> = combine(
         baseDataFlow,
         filterFlow,
@@ -429,6 +458,7 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         val routesMap = base.routes.associateBy { it.id }
         val activeCustomers = base.activeCustomers
         val matchedCards = ArrayList<DailyCustomerCardItem>(activeCustomers.size)
+        val allDueCustomers = ArrayList<DailyCustomerCardItem>()
 
         var routeTotal = 0
         var routeDelivered = 0
@@ -481,23 +511,8 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                 else if (!isAltOff && c.isActive == 1) routePending++
             }
 
-            if (routeFilter != "ALL" && c.routeId != routeFilter) {
-                continue
-            }
-
             val rName = routesMap[c.routeId]?.name ?: "Main Route"
             val profile = base.profiles[c.id]
-
-            val matchesQuery = qTrimmed.isBlank() ||
-                c.name.contains(qTrimmed, ignoreCase = true) ||
-                c.id.toString() == qTrimmed ||
-                c.phone.contains(qTrimmed) ||
-                c.mohalla.contains(qTrimmed, ignoreCase = true) ||
-                c.landmark.contains(qTrimmed, ignoreCase = true) ||
-                rName.contains(qTrimmed, ignoreCase = true) ||
-                (profile?.pinnedNote != null && profile.pinnedNote.contains(qTrimmed, ignoreCase = true))
-
-            if (!matchesQuery) continue
 
             val applicableRate = when {
                 c.billingType == "daily_cash" -> if (c.ratePerLiter > 0) c.ratePerLiter else 60.0
@@ -545,6 +560,80 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
             val remDue = if (net > 0) net else 0.0
             val advance = if (net < 0) CalculationEngine.round2(-net) else 0.0
 
+            val suggestedMilk = if (totalPaidNow > 0 && applicableRate > 0) {
+                CalculationEngine.suggestMilkFromCash(totalPaidNow, applicableRate)
+            } else null
+
+            val yDeliv = profile?.yesterdayDelivery
+            val yLiters = if (yDeliv != null && yDeliv.status == "delivered") yDeliv.liters else null
+            val yBill = if (yDeliv != null && yDeliv.status == "delivered") yDeliv.totalAmount else null
+            val yCash = yDeliv?.totalPaid
+            val yNaga = yDeliv?.status == "skipped" || yDeliv?.status == "naga"
+
+            val anomalyHint = if (!isNaga) {
+                DairyAiPredictor.detectMilkQuantityAnomaly(c, milkQuantity, profile?.weeklySummary)
+            } else null
+
+            val cardItem = DailyCustomerCardItem(
+                customer = c,
+                delivery = d,
+                isDone = isDone,
+                isNaga = isNaga,
+                isAlternateOff = isAltOff,
+                statusText = statusText,
+                applicableRate = applicableRate,
+                currentMilkInput = milkInputStr,
+                currentCashInput = cashInputStr,
+                todayBill = todayBill,
+                prevDue = prevDue,
+                totalRequired = totalReq,
+                remainingDue = remDue,
+                advance = advance,
+                lastPaymentDate = profile?.lastPayment?.date,
+                lastPaymentAmount = profile?.lastPayment?.amount,
+                lastPaymentMode = profile?.lastPayment?.mode,
+                pbsPending = profile?.pbsPending ?: 0.0,
+                suggestedMilkFromCash = suggestedMilk,
+                hasUnsavedChanges = existingQuantityStr != null || existingCashStr != null || existingOnlineStr != null,
+                routeIndex = idx,
+                pinnedNote = profile?.pinnedNote,
+                notesCount = profile?.notesCount ?: 0,
+                routeId = c.routeId,
+                routeName = rName,
+                yesterdayDeliveredLiters = yLiters,
+                yesterdayBill = yBill,
+                yesterdayPaidCash = yCash,
+                yesterdayWasNaga = yNaga,
+                paymentRiskAlert = profile?.paymentRisk?.alertMessage,
+                isHighPaymentRisk = profile?.paymentRisk?.isHighRisk ?: false,
+                weeklyHistory = profile?.weeklyHistory ?: emptyList(),
+                currentOnlineInput = onlineInputStr,
+                paidOnlineAmount = onlinePaid,
+                smartRoutineSuggestedLiters = profile?.smartRoutineLiters,
+                isSkippedLater = c.id in skippedSet,
+                weeklySummary = profile?.weeklySummary,
+                dudhAnomalyHint = anomalyHint
+            )
+
+            if ((profile?.currentBal ?: 0.0) > 0.0 || remDue > 0.0) {
+                allDueCustomers.add(cardItem)
+            }
+
+            if (routeFilter != "ALL" && c.routeId != routeFilter) {
+                continue
+            }
+
+            val matchesQuery = qTrimmed.isBlank() ||
+                c.name.contains(qTrimmed, ignoreCase = true) ||
+                c.id.toString() == qTrimmed ||
+                c.phone.contains(qTrimmed) ||
+                c.mohalla.contains(qTrimmed, ignoreCase = true) ||
+                c.landmark.contains(qTrimmed, ignoreCase = true) ||
+                rName.contains(qTrimmed, ignoreCase = true) ||
+                (profile?.pinnedNote != null && profile.pinnedNote.contains(qTrimmed, ignoreCase = true))
+
+            if (!matchesQuery) continue
+
             val matchesFilter = when (filter) {
                 DailyFilter.ALL -> true
                 DailyFilter.PENDING -> !isDone && !isNaga && !isAltOff && c.isActive == 1
@@ -556,61 +645,11 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                 DailyFilter.ADVANCE -> advance > 0 || (profile?.currentBal ?: 0.0) < 0
             }
 
-            if (!matchesFilter) continue
-
-            val suggestedMilk = if (totalPaidNow > 0 && applicableRate > 0) {
-                CalculationEngine.suggestMilkFromCash(totalPaidNow, applicableRate)
-            } else null
-
-            val yDeliv = profile?.yesterdayDelivery
-            val yLiters = if (yDeliv != null && yDeliv.status == "delivered") yDeliv.liters else null
-            val yBill = if (yDeliv != null && yDeliv.status == "delivered") yDeliv.totalAmount else null
-            val yCash = yDeliv?.totalPaid
-            val yNaga = yDeliv?.status == "skipped" || yDeliv?.status == "naga"
-
-            matchedCards.add(
-                DailyCustomerCardItem(
-                    customer = c,
-                    delivery = d,
-                    isDone = isDone,
-                    isNaga = isNaga,
-                    isAlternateOff = isAltOff,
-                    statusText = statusText,
-                    applicableRate = applicableRate,
-                    currentMilkInput = milkInputStr,
-                    currentCashInput = cashInputStr,
-                    todayBill = todayBill,
-                    prevDue = prevDue,
-                    totalRequired = totalReq,
-                    remainingDue = remDue,
-                    advance = advance,
-                    lastPaymentDate = profile?.lastPayment?.date,
-                    lastPaymentAmount = profile?.lastPayment?.amount,
-                    lastPaymentMode = profile?.lastPayment?.mode,
-                    pbsPending = profile?.pbsPending ?: 0.0,
-                    suggestedMilkFromCash = suggestedMilk,
-                    hasUnsavedChanges = existingQuantityStr != null || existingCashStr != null || existingOnlineStr != null,
-                    routeIndex = idx,
-                    pinnedNote = profile?.pinnedNote,
-                    notesCount = profile?.notesCount ?: 0,
-                    routeId = c.routeId,
-                    routeName = rName,
-                    yesterdayDeliveredLiters = yLiters,
-                    yesterdayBill = yBill,
-                    yesterdayPaidCash = yCash,
-                    yesterdayWasNaga = yNaga,
-                    paymentRiskAlert = profile?.paymentRisk?.alertMessage,
-                    isHighPaymentRisk = profile?.paymentRisk?.isHighRisk ?: false,
-                    weeklyHistory = profile?.weeklyHistory ?: emptyList(),
-                    currentOnlineInput = onlineInputStr,
-                    paidOnlineAmount = onlinePaid,
-                    smartRoutineSuggestedLiters = profile?.smartRoutineLiters,
-                    isSkippedLater = c.id in skippedSet
-                )
-            )
+            if (matchesFilter) {
+                matchedCards.add(cardItem)
+            }
         }
 
-        // Order skipped-later customers cleanly at the end of the queue
         val orderedCards = if (skippedSet.isEmpty()) {
             matchedCards
         } else {
@@ -618,6 +657,10 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
             val skipped = matchedCards.filter { it.isSkippedLater }
             nonSkipped + skipped
         }
+
+        val topDue5 = allDueCustomers
+            .sortedByDescending { it.remainingDue.coerceAtLeast(it.prevDue) }
+            .take(5)
 
         val routeProgressPercent = if (routeTotal > 0) ((routeDelivered.toDouble() / routeTotal) * 100).toInt() else 0
         val activeRouteName = if (routeFilter == "ALL") "All Routes" else routesMap[routeFilter]?.name ?: "Route"
@@ -631,7 +674,7 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
             percentComplete = routeProgressPercent
         )
 
-        val totalCollectedNow = CalculationEngine.round2(sumCash + sumOnline)
+        val totalCollectedNow = CalculationEngine.round2(sumCash + sumOnline + base.todaySeparatePaymentsTotal)
         val motiv = when {
             completed == 0 && pending > 0 -> "आज $pending डिलीवरी बाकी हैं। पहला ग्राहक शुरू करें!"
             pending == 0 && completed > 0 -> "शानदार! आज की सभी $completed डिलीवरी पूरी हो गईं ✓"
@@ -685,7 +728,11 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
             totalOnlineCollected = CalculationEngine.round2(sumOnline),
             alternateOffCount = altOffCount,
             totalCustomerAdvance = CalculationEngine.round2(base.totalCustomerAdvance),
-            skippedCustomerIds = skippedIds
+            skippedCustomerIds = skippedIds,
+            isAutoStockCalculated = base.isAutoStock,
+            autoStockSampleDays = base.autoStockDays,
+            todaySeparateDuePayments = base.todaySeparatePaymentsTotal,
+            topPendingDueCustomers = topDue5
         )
     }
         .flowOn(Dispatchers.Default)
@@ -715,12 +762,11 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         _showMotivation.value = show
     }
 
-    // One-Tap Quick Payment with duplicate-tap debounce protection (<1500ms)
     fun recordOneTapPayment(
         customerId: Long,
         amount: Double,
         mode: String = "Cash",
-        note: String = "Quick Payment",
+        note: String = "Quick Due Payment",
         onSuccess: (() -> Unit)? = null
     ) {
         val now = System.currentTimeMillis()
@@ -747,7 +793,6 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // Customer Notes Management
     fun saveCustomerNote(
         customerId: Long,
         content: String,
@@ -795,7 +840,6 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // 1-Tap Quick Rate Update (₹70, ₹65, ₹60, Custom)
     fun updateCustomerRate(customerId: Long, newRate: Double, onSuccess: (() -> Unit)? = null) {
         viewModelScope.launch {
             val cust = repository.getCustomerByIdDirect(customerId) ?: return@launch
@@ -806,7 +850,6 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // Route Management
     fun saveRoute(route: RouteEntity, onSuccess: (() -> Unit)? = null) {
         viewModelScope.launch {
             repository.saveRoute(route)
@@ -861,10 +904,23 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         _quantities.value = current
     }
 
+    fun adjustMilkDelta(customerId: Long, currentLiters: Double, delta: Double) {
+        val nextVal = (currentLiters + delta).coerceAtLeast(0.0)
+        onQuantityChanged(customerId, "%.2f".format(Locale.US, nextVal))
+    }
+
     fun onCashChanged(customerId: Long, text: String) {
         val current = _cashInputs.value.toMutableMap()
         current[customerId] = text
         _cashInputs.value = current
+    }
+
+    /**
+     * Additive Cash helper: tapping ₹50 twice yields ₹100; -₹10 reduces safely down to 0.
+     */
+    fun addCashDelta(customerId: Long, currentCash: Double, delta: Double) {
+        val nextVal = CalculationEngine.round2((currentCash + delta).coerceAtLeast(0.0))
+        onCashChanged(customerId, if (nextVal > 0) "%.0f".format(Locale.US, nextVal) else "")
     }
 
     fun onOnlineCashChanged(customerId: Long, text: String) {
@@ -929,7 +985,7 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                 customerId = customerId,
                 content = noteText,
                 category = "Payment",
-                isPinned = true,
+                isPinned = false, // Keep Runner card pin box clean for true delivery instructions
                 createdAt = nowStr,
                 updatedAt = nowStr
             )
@@ -973,7 +1029,7 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                 paidOnline = online,
                 totalPaid = totalPaid,
                 status = "delivered",
-                note = if (online > 0 && cash > 0) "Daily Delivery (Split Cash+UPI)" else if (online > 0) "Daily Delivery (UPI/Online)" else "Daily Delivery",
+                note = "Daily Delivery",
                 isVoid = false
             )
 
@@ -1044,7 +1100,6 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // Route order saving: updates routeOrder column for all customers without touching customerId
     fun saveRouteOrder(reorderedCustomers: List<CustomerEntity>, onSuccess: (() -> Unit)? = null) {
         viewModelScope.launch {
             val updates = reorderedCustomers.mapIndexed { index, cust ->
@@ -1056,7 +1111,6 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // Quick / Guest Customer addition with optional regular route retention
     fun addQuickCustomerAndDeliver(
         name: String,
         liters: Double,
@@ -1338,7 +1392,6 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    // AI Munshi Transaction Execution (Supports Cash + Online/UPI split & safe Room commit)
     fun executeAiMunshiCommand(
         cmd: DairyAiMunshiCommand,
         onSuccess: (() -> Unit)? = null,
@@ -1361,36 +1414,19 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
             val totalPaymentAmt = CalculationEngine.round2(cashAmt + onlineAmt)
 
             if (cmd.isQuickPaymentOnly && totalPaymentAmt > 0) {
-                if (cashAmt > 0) {
-                    repository.savePayment(
-                        PaymentEntity(
-                            id = "pay_ai_cash_${System.currentTimeMillis()}_${cust.id}",
-                            customerId = cust.id,
-                            date = date,
-                            amount = cashAmt,
-                            paymentMode = "Cash",
-                            paymentSubtype = "AI Munshi Payment",
-                            note = "AI Munshi: ${cmd.rawText}",
-                            createdAt = nowStr,
-                            isVoid = false
-                        )
+                repository.savePayment(
+                    PaymentEntity(
+                        id = "pay_ai_${System.currentTimeMillis()}_${cust.id}",
+                        customerId = cust.id,
+                        date = date,
+                        amount = totalPaymentAmt,
+                        paymentMode = "Cash",
+                        paymentSubtype = "AI Munshi Payment",
+                        note = "AI Munshi: ${cmd.rawText}",
+                        createdAt = nowStr,
+                        isVoid = false
                     )
-                }
-                if (onlineAmt > 0) {
-                    repository.savePayment(
-                        PaymentEntity(
-                            id = "pay_ai_upi_${System.currentTimeMillis()}_${cust.id}",
-                            customerId = cust.id,
-                            date = date,
-                            amount = onlineAmt,
-                            paymentMode = "UPI",
-                            paymentSubtype = "AI Munshi Payment",
-                            note = "AI Munshi: ${cmd.rawText}",
-                            createdAt = nowStr,
-                            isVoid = false
-                        )
-                    )
-                }
+                )
                 _refreshTrigger.value++
                 onSuccess?.invoke()
                 return@launch
@@ -1409,8 +1445,8 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                     liters = 0.0,
                     rate = if (cust.ratePerLiter > 0) cust.ratePerLiter else 60.0,
                     totalAmount = 0.0,
-                    paidCash = cashAmt,
-                    paidOnline = onlineAmt,
+                    paidCash = totalPaymentAmt,
+                    paidOnline = 0.0,
                     totalPaid = totalPaymentAmt,
                     status = "skipped",
                     note = "AI Munshi: Naga (Skipped)",
@@ -1429,8 +1465,8 @@ class DailyTaskViewModel(application: Application) : AndroidViewModel(applicatio
                     liters = liters,
                     rate = rate,
                     totalAmount = bill,
-                    paidCash = cashAmt,
-                    paidOnline = onlineAmt,
+                    paidCash = totalPaymentAmt,
+                    paidOnline = 0.0,
                     totalPaid = totalPaymentAmt,
                     status = "delivered",
                     note = "AI Munshi: ${cmd.rawText}",

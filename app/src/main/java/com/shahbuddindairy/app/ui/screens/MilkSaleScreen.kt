@@ -280,8 +280,10 @@ fun MilkSaleScreen(
         val rate = item.applicableRate
         val bill = CalculationEngine.round2(liters * rate)
         val cash = item.currentCashInput.toDoubleOrNull() ?: 0.0
+        val online = item.currentOnlineInput.toDoubleOrNull() ?: 0.0
+        val totalPaid = CalculationEngine.round2(cash + online)
         val totalReq = CalculationEngine.round2(bill + item.prevDue)
-        val net = CalculationEngine.round2(totalReq - cash)
+        val net = CalculationEngine.round2(totalReq - totalPaid)
         val newDue = if (net > 0) net else 0.0
         val advance = if (net < 0) CalculationEngine.round2(-net) else 0.0
 
@@ -292,7 +294,7 @@ fun MilkSaleScreen(
             rate = rate,
             todayBill = bill,
             prevDue = item.prevDue,
-            todayCash = cash,
+            todayCash = totalPaid,
             newDue = newDue,
             advance = advance,
             onConfirm = { viewModel.confirmAndSaveTransaction() },

@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -120,6 +121,14 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         appLockManager.onAppMovedToBackground()
     }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) {
+            com.shahbuddindairy.app.ai.VoiceFeedbackManager.getInstance(this).shutdown()
+            com.shahbuddindairy.app.audio.SoundEffectManager.getInstance(this).release()
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -130,19 +139,26 @@ fun MainAppNavHost() {
     val currentRoute = navBackStackEntry?.destination?.route
     val colorScheme = MaterialTheme.colorScheme
 
-    val bottomNavItems = listOf(
-        BottomNavItem(Screen.Dashboard.route, "Dashboard", Icons.Default.Dashboard),
-        BottomNavItem(Screen.DailyTask.route, "Runner", Icons.Default.Today),
-        BottomNavItem(Screen.MilkSale.route, "Milk Sale", Icons.Default.LocalDrink),
-        BottomNavItem(Screen.Reports.route, "Daily Report", Icons.Default.Assessment),
-        BottomNavItem(Screen.Notes.route, "Notes", Icons.Default.Description),
-        BottomNavItem(Screen.Customers.route, "Customer Khata", Icons.Default.People),
-        BottomNavItem(Screen.TotalHisab.route, "Total Hisab", Icons.Default.Calculate)
-    )
+    val bottomNavItems = remember {
+        listOf(
+            BottomNavItem(Screen.Dashboard.route, "Dashboard", Icons.Default.Dashboard),
+            BottomNavItem(Screen.DailyTask.route, "Runner", Icons.Default.Today),
+            BottomNavItem(Screen.MilkSale.route, "Milk Sale", Icons.Default.LocalDrink),
+            BottomNavItem(Screen.Reports.route, "Daily Report", Icons.Default.Assessment),
+            BottomNavItem(Screen.Notes.route, "Notes", Icons.Default.Description),
+            BottomNavItem(Screen.Customers.route, "Customer Khata", Icons.Default.People),
+            BottomNavItem(Screen.TotalHisab.route, "Total Hisab", Icons.Default.Calculate)
+        )
+    }
+
+    // Shared DailyTaskViewModel so Runner Mode and Milk Sale stay 100% synced
+    val sharedDailyViewModel: DailyTaskViewModel = viewModel()
 
     // In Runner Mode, run in full immersion without bottom bar so delivery cards & keyboard get 100% height
-    val showBottomBar = currentRoute != Screen.DailyTask.route &&
-        (currentRoute in bottomNavItems.map { it.route } || currentRoute == "backup")
+    val showBottomBar = remember(currentRoute, bottomNavItems) {
+        currentRoute != Screen.DailyTask.route &&
+            (bottomNavItems.any { it.route == currentRoute } || currentRoute == "backup")
+    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -228,9 +244,8 @@ fun MainAppNavHost() {
             }
 
             composable(Screen.DailyTask.route) {
-                val dailyViewModel: DailyTaskViewModel = viewModel()
                 DailyTaskScreen(
-                    viewModel = dailyViewModel,
+                    viewModel = sharedDailyViewModel,
                     onNavigateToCustomerKhata = { customerId ->
                         navController.navigate(Screen.CustomerDetail.createRoute(customerId))
                     },
@@ -241,9 +256,8 @@ fun MainAppNavHost() {
             }
 
             composable(Screen.MilkSale.route) {
-                val dailyViewModel: DailyTaskViewModel = viewModel()
                 MilkSaleScreen(
-                    viewModel = dailyViewModel,
+                    viewModel = sharedDailyViewModel,
                     onNavigateToCustomerKhata = { customerId ->
                         navController.navigate(Screen.CustomerDetail.createRoute(customerId))
                     }

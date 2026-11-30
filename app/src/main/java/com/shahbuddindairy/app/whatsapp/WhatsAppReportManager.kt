@@ -119,7 +119,8 @@ object WhatsAppReportManager {
         todayBill: Double,
         cashPaid: Double,
         totalRemainingDue: Double,
-        dairyName: String = "SHAHBUDDIN DAIRY (Bareilly)"
+        dairyName: String = "SHAHBUDDIN DAIRY (Bareilly)",
+        onlinePaid: Double = 0.0
     ) {
         val message = buildString {
             append("🥛 *").append(dairyName).append("*\n")
@@ -132,6 +133,9 @@ object WhatsAppReportManager {
             append("💵 Today Bill: *₹%.0f*\n".format(todayBill))
             if (cashPaid > 0) {
                 append("💰 Cash Paid: *₹%.0f*\n".format(cashPaid))
+            }
+            if (onlinePaid > 0) {
+                append("📲 UPI/Online Paid: *₹%.0f*\n".format(onlinePaid))
             }
             append("━━━━━━━━━━━━━━━━━━━━\n")
             if (totalRemainingDue > 0) {

@@ -174,6 +174,9 @@ class VoiceFeedbackManager(private val context: Context) : TextToSpeech.OnInitLi
         } finally {
             tts = null
             isInitialized = false
+            synchronized(VoiceFeedbackManager) {
+                instance = null
+            }
         }
     }
 }

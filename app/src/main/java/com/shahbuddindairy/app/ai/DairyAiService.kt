@@ -1,17 +1,13 @@
 package com.shahbuddindairy.app.ai
 
 import android.content.Context
-import android.util.Log
-import com.google.gson.Gson
-import com.google.gson.JsonObject
 import com.shahbuddindairy.app.data.model.CustomerEntity
 import com.shahbuddindairy.app.domain.CalculationEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 /**
- * Standard Supported AI Intents for Shahbuddin Dairy V9.0.
+ * Standard Supported AI Intents for Shahbuddin Dairy.
  */
 enum class AiIntent {
     ADD_MILK_ENTRY,
@@ -25,8 +21,6 @@ enum class AiIntent {
 
 /**
  * Structured AI Intent Result validated against the local SQLite database.
- * NOTE: All monetary and bill totals MUST be calculated in Kotlin via CalculationEngine,
- * NEVER by trusting LLM arithmetic.
  */
 data class DairyAiIntentResult(
     val intent: AiIntent,
@@ -37,6 +31,7 @@ data class DairyAiIntentResult(
     val ratePerLiter: Double? = null,
     val calculatedBill: Double? = null,
     val paymentAmount: Double? = null,
+    val onlineAmount: Double? = null,
     val isNaga: Boolean = false,
     val timePeriod: String = "today",
     val requiresUserConfirmation: Boolean = true,
@@ -47,26 +42,88 @@ data class DairyAiIntentResult(
 )
 
 /**
- * High-Level Dedicated AI Service for Shahbuddin Dairy.
- * Encapsulates:
- * 1. Requesting Qwen2.5-3B-Instruct via Tailscale endpoint.
- * 2. Strict JSON schema extraction & parsing.
- * 3. Local CustomerEntity matching & validation.
- * 4. Deterministic financial calculations via CalculationEngine.
- * 5. Transparent fallback to local offline NLP if network/server is unavailable.
+ * Hybrid AI Service for Shahbuddin Dairy:
+ * 1. Runs 0ms deterministic offline NLP (`DairyAiMunshiEngine`) first.
+ * 2. When input is ambiguous/low-confidence and Private Tailscale AI (`Qwen2.5-3B`) is enabled,
+ *    enhances parsing asynchronously with automatic offline fallback.
+ * 3. All monetary math runs deterministically via `CalculationEngine`.
  */
-class DairyAiService(private val context: Context) {
-
-    companion object {
-        private const val TAG = "DairyAiService"
-    }
+class DairyAiService(context: Context) {
 
     private val apiClient = PrivateAiApiClient(context)
-    private val gson = Gson()
+
+    fun parseLocalFast(
+        input: String,
+        customers: List<CustomerEntity>,
+        activeCustomer: CustomerEntity? = null
+    ): DairyAiMunshiCommand {
+        val local = DairyAiMunshiEngine.parseInput(input, customers)
+        if (local.matchedCustomer != null || activeCustomer == null) return local
+        // If command didn't specify a customer name (e.g. "2.5 liter 100 online" or "चुकता"),
+        // bind it to the currently visible Runner customer when an action or value was detected.
+        val hasPayload = local.isNaga || local.liters != null || local.cash != null ||
+            local.onlineCash != null || local.voiceAction != RunnerVoiceAction.NONE
+        return if (hasPayload && local.customerNameQuery.isBlank()) {
+            local.copy(
+                matchedCustomer = activeCustomer,
+                confidence = local.confidence.coerceAtLeast(0.85f)
+            )
+        } else {
+            local
+        }
+    }
 
     /**
-     * Processes natural language spoken or typed Hindi/Hinglish instructions.
+     * Hybrid parse: returns fast offline result immediately via callback, then optionally refines
+     * via Private Tailscale AI if enabled and local confidence is low.
      */
+    suspend fun parseHybridCommand(
+        input: String,
+        customers: List<CustomerEntity>,
+        activeCustomer: CustomerEntity? = null
+    ): AiParseResult = withContext(Dispatchers.IO) {
+        val trimmed = input.trim()
+        val fastCmd = parseLocalFast(trimmed, customers, activeCustomer)
+
+        // Skip remote call for pure runner navigation commands or clear high-confidence offline matches
+        if (fastCmd.voiceAction != RunnerVoiceAction.NONE || !apiClient.isAiEnabled) {
+            return@withContext AiParseResult.Fallback(
+                command = fastCmd,
+                reason = if (apiClient.isAiEnabled) "0ms लोकल स्मार्ट AI" else "ऑफ़लाइन मोड"
+            )
+        }
+
+        if (fastCmd.matchedCustomer != null && fastCmd.confidence >= 0.90f &&
+            (fastCmd.liters != null || fastCmd.cash != null || fastCmd.onlineCash != null || fastCmd.isNaga)
+        ) {
+            return@withContext AiParseResult.Fallback(
+                command = fastCmd,
+                reason = "0ms लोकल स्मार्ट AI"
+            )
+        }
+
+        when (val remote = apiClient.parseDairyInstruction(trimmed, customers)) {
+            is AiParseResult.Success -> {
+                val mergedCustomer = remote.command.matchedCustomer ?: fastCmd.matchedCustomer ?: activeCustomer
+                val mergedCmd = remote.command.copy(
+                    matchedCustomer = mergedCustomer,
+                    liters = remote.command.liters ?: fastCmd.liters,
+                    cash = remote.command.cash ?: fastCmd.cash,
+                    onlineCash = remote.command.onlineCash ?: fastCmd.onlineCash
+                )
+                AiParseResult.Success(
+                    command = mergedCmd,
+                    serverModel = remote.serverModel,
+                    rawServerResponse = remote.rawServerResponse
+                )
+            }
+            is AiParseResult.Fallback -> AiParseResult.Fallback(
+                command = fastCmd,
+                reason = remote.reason
+            )
+        }
+    }
+
     suspend fun processInstruction(
         input: String,
         customers: List<CustomerEntity>
@@ -82,211 +139,39 @@ class DairyAiService(private val context: Context) {
             )
         }
 
-        // 100% In-House Smart Offline AI Engine (Zero-Cost, Zero-Network, Zero-Latency)
-        parseFallbackLocal(trimmed, customers, "स्मार्ट मुंशी")
-    }
-
-    private fun extractStructuredIntent(
-        rawResponse: String,
-        customers: List<CustomerEntity>
-    ): DairyAiIntentResult? {
-        try {
-            val root = gson.fromJson(rawResponse, JsonObject::class.java)
-            val choices = root.getAsJsonArray("choices") ?: return null
-            if (choices.isEmpty) return null
-            val message = choices[0].asJsonObject.getAsJsonObject("message") ?: return null
-
-            var content = if (message.has("content") && !message.get("content").isJsonNull) {
-                message.get("content").asString
-            } else ""
-
-            if (content.isBlank() && message.has("reasoning_content") && !message.get("reasoning_content").isJsonNull) {
-                content = message.get("reasoning_content").asString
-            }
-
-            val jsonText = if (content.contains("```json")) {
-                content.substringAfter("```json").substringBefore("```").trim()
-            } else if (content.contains("```")) {
-                content.substringAfter("```").substringBefore("```").trim()
-            } else {
-                val start = content.indexOf('{')
-                val end = content.lastIndexOf('}')
-                if (start >= 0 && end > start) {
-                    content.substring(start, end + 1)
-                } else {
-                    content.trim()
-                }
-            }
-
-            val json = gson.fromJson(jsonText, JsonObject::class.java) ?: return null
-
-            val rawIntentStr = if (json.has("intent") && !json.get("intent").isJsonNull) {
-                json.get("intent").asString.uppercase(Locale.ROOT)
-            } else "ADD_MILK_ENTRY"
-
-            val intent = try {
-                AiIntent.valueOf(rawIntentStr)
-            } catch (e: Exception) {
-                AiIntent.ADD_MILK_ENTRY
-            }
-
-            val customerNameRaw = if (json.has("customer_name_raw") && !json.get("customer_name_raw").isJsonNull) {
-                json.get("customer_name_raw").asString.trim()
-            } else if (json.has("name") && !json.get("name").isJsonNull) {
-                json.get("name").asString.trim()
-            } else ""
-
-            val quantityLiters = if (json.has("quantity_liters") && !json.get("quantity_liters").isJsonNull) {
-                json.get("quantity_liters").asDouble
-            } else if (json.has("liters") && !json.get("liters").isJsonNull) {
-                json.get("liters").asDouble
-            } else null
-
-            val paymentAmount = if (json.has("payment_amount") && !json.get("payment_amount").isJsonNull) {
-                json.get("payment_amount").asDouble
-            } else if (json.has("cash_paid") && !json.get("cash_paid").isJsonNull) {
-                json.get("cash_paid").asDouble
-            } else null
-
-            val isNaga = if (json.has("is_naga") && !json.get("is_naga").isJsonNull) {
-                json.get("is_naga").asBoolean
-            } else false
-
-            // Strict local customer matching & rate retrieval from SQLite
-            val matchedCustomer = matchCustomer(customerNameRaw, customers)
-            val effectiveRate = matchedCustomer?.ratePerLiter ?: if (json.has("rate_per_liter") && !json.get("rate_per_liter").isJsonNull) {
-                json.get("rate_per_liter").asDouble
-            } else 60.0
-
-            // Mandatory local Kotlin math (Never trust LLM arithmetic for ledger calculations)
-            val calculatedBill = if (quantityLiters != null && quantityLiters > 0.0 && !isNaga) {
-                CalculationEngine.round2(quantityLiters * effectiveRate)
-            } else if (isNaga) {
-                0.0
-            } else null
-
-            val preview = if (json.has("hindi_reply_preview") && !json.get("hindi_reply_preview").isJsonNull) {
-                json.get("hindi_reply_preview").asString
-            } else {
-                buildDefaultPreview(intent, matchedCustomer?.name ?: customerNameRaw, quantityLiters, effectiveRate, calculatedBill, paymentAmount, isNaga)
-            }
-
-            val clarif = if (json.has("clarification_question") && !json.get("clarification_question").isJsonNull) {
-                json.get("clarification_question").asString
-            } else null
-
-            return DairyAiIntentResult(
-                intent = intent,
-                matchedCustomer = matchedCustomer,
-                matchedCustomerId = matchedCustomer?.id,
-                customerNameRaw = customerNameRaw,
-                quantityLiters = if (isNaga) 0.0 else quantityLiters,
-                ratePerLiter = effectiveRate,
-                calculatedBill = calculatedBill,
-                paymentAmount = paymentAmount,
-                isNaga = isNaga,
-                timePeriod = "today",
-                requiresUserConfirmation = true,
-                hindiReplyPreview = preview,
-                clarificationQuestion = clarif,
-                confidence = if (matchedCustomer != null) 0.95f else 0.65f,
-                isFallbackLocal = false
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "extractStructuredIntent error: ${e.message}")
-            return null
+        val result = parseHybridCommand(trimmed, customers)
+        val cmd = when (result) {
+            is AiParseResult.Success -> result.command
+            is AiParseResult.Fallback -> result.command
         }
-    }
-
-    private fun parseFallbackLocal(
-        input: String,
-        customers: List<CustomerEntity>,
-        reason: String
-    ): DairyAiIntentResult {
-        val localCmd = DairyAiMunshiEngine.parseInput(input, customers)
-        val customer = localCmd.matchedCustomer
+        val customer = cmd.matchedCustomer
         val rate = customer?.ratePerLiter ?: 60.0
-        val bill = if (localCmd.isNaga) 0.0 else if (localCmd.liters != null) CalculationEngine.round2(localCmd.liters * rate) else null
+        val bill = if (cmd.isNaga) 0.0 else if (cmd.liters != null) CalculationEngine.round2(cmd.liters * rate) else null
 
         val intent = when {
-            localCmd.isQuickPaymentOnly -> AiIntent.RECORD_PAYMENT
-            localCmd.isNaga -> AiIntent.ADD_MILK_ENTRY
-            localCmd.liters != null -> AiIntent.ADD_MILK_ENTRY
+            cmd.isQuickPaymentOnly -> AiIntent.RECORD_PAYMENT
+            cmd.isNaga -> AiIntent.ADD_MILK_ENTRY
+            cmd.liters != null -> AiIntent.ADD_MILK_ENTRY
             else -> AiIntent.AMBIGUOUS_NEED_CLARIFICATION
         }
 
-        return DairyAiIntentResult(
+        DairyAiIntentResult(
             intent = intent,
             matchedCustomer = customer,
             matchedCustomerId = customer?.id,
-            customerNameRaw = localCmd.customerNameQuery,
-            quantityLiters = if (localCmd.isNaga) 0.0 else localCmd.liters,
+            customerNameRaw = cmd.customerNameQuery,
+            quantityLiters = if (cmd.isNaga) 0.0 else cmd.liters,
             ratePerLiter = rate,
             calculatedBill = bill,
-            paymentAmount = localCmd.cash,
-            isNaga = localCmd.isNaga,
+            paymentAmount = cmd.cash,
+            onlineAmount = cmd.onlineCash,
+            isNaga = cmd.isNaga,
             timePeriod = "today",
             requiresUserConfirmation = true,
-            hindiReplyPreview = localCmd.explanationHindi + " ($reason)",
-            clarificationQuestion = if (customer == null && localCmd.customerNameQuery.isNotBlank()) "ग्राहक की पुष्टि करें" else null,
-            confidence = localCmd.confidence,
-            isFallbackLocal = true
+            hindiReplyPreview = cmd.explanationHindi,
+            clarificationQuestion = if (customer == null && cmd.customerNameQuery.isNotBlank()) "ग्राहक की पुष्टि करें" else null,
+            confidence = cmd.confidence,
+            isFallbackLocal = result is AiParseResult.Fallback
         )
-    }
-
-    private fun matchCustomer(rawName: String, customers: List<CustomerEntity>): CustomerEntity? {
-        if (rawName.isBlank() || customers.isEmpty()) return null
-        val clean = rawName.trim().lowercase(Locale.ROOT)
-        // 1. Exact match
-        customers.firstOrNull { it.name.trim().lowercase(Locale.ROOT) == clean }?.let { return it }
-        // 2. Substring match
-        customers.firstOrNull { it.name.trim().lowercase(Locale.ROOT).contains(clean) }?.let { return it }
-        customers.firstOrNull { clean.contains(it.name.trim().lowercase(Locale.ROOT)) }?.let { return it }
-        // 3. Normalized alphanumeric match
-        val cleanAlpha = clean.replace(Regex("[^a-z0-9\u0900-\u097F]"), "")
-        if (cleanAlpha.isNotBlank()) {
-            customers.firstOrNull {
-                it.name.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9\u0900-\u097F]"), "").contains(cleanAlpha)
-            }?.let { return it }
-        }
-        return null
-    }
-
-    private fun buildDefaultPreview(
-        intent: AiIntent,
-        customerName: String,
-        liters: Double?,
-        rate: Double,
-        bill: Double?,
-        cash: Double?,
-        isNaga: Boolean
-    ): String {
-        return when (intent) {
-            AiIntent.ADD_MILK_ENTRY -> {
-                if (isNaga) {
-                    "$customerName: आज का नागा (0L) दर्ज करें?"
-                } else {
-                    "$customerName: ${liters ?: 0.0}L दूध (@ ₹$rate/L, बिल ₹${bill ?: 0.0}) दर्ज करें?"
-                }
-            }
-            AiIntent.RECORD_PAYMENT -> {
-                "$customerName: ₹${cash ?: 0.0} नकद भुगतान दर्ज करें?"
-            }
-            AiIntent.GET_DUE_REPORT -> {
-                "$customerName का बकाया हिसाब देखें?"
-            }
-            AiIntent.LIST_UNPAID_CUSTOMERS -> {
-                "बाकी उधारी वाले सभी ग्राहकों की सूची निकालें?"
-            }
-            AiIntent.FIX_CUSTOMER_NAME -> {
-                "$customerName का नाम सुधारें?"
-            }
-            AiIntent.SET_REMINDER -> {
-                "$customerName के लिए रिमाइंडर सेट करें?"
-            }
-            AiIntent.AMBIGUOUS_NEED_CLARIFICATION -> {
-                "कमांड स्पष्ट नहीं है, कृपया दोबारा बताएं।"
-            }
-        }
     }
 }

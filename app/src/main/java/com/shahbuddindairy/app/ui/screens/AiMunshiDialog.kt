@@ -151,15 +151,20 @@ fun AiMunshiDialog(
                 try {
                     val base64Jpeg = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.use { stream ->
-                            val bitmap = BitmapFactory.decodeStream(stream)
+                            val bitmap = BitmapFactory.decodeStream(stream) ?: return@use null
                             // Scale down to max 800px to conserve memory and transfer
                             val scaled = if (bitmap.width > 800 || bitmap.height > 800) {
                                 val ratio = 800f / kotlin.math.max(bitmap.width, bitmap.height)
                                 Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt(), (bitmap.height * ratio).toInt(), true)
                             } else bitmap
-                            val baos = ByteArrayOutputStream()
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 75, baos)
-                            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                            try {
+                                val baos = ByteArrayOutputStream()
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 75, baos)
+                                Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                            } finally {
+                                if (scaled !== bitmap) scaled.recycle()
+                                bitmap.recycle()
+                            }
                         }
                     }
                     if (base64Jpeg != null) {
@@ -187,7 +192,7 @@ fun AiMunshiDialog(
     }
 
     // Filter customers for manual picker if needed
-    val filteredCustomers = remember(inputText, selectedCustomer) {
+    val filteredCustomers = remember(inputText, selectedCustomer, customers) {
         if (selectedCustomer != null || inputText.isBlank()) {
             emptyList()
         } else {
@@ -508,6 +513,7 @@ fun AiMunshiDialog(
                             val isNaga = cmd?.isNaga == true
                             val liters = if (isNaga) 0.0 else (cmd?.liters ?: activeCustomer.defaultLiters)
                             val cash = cmd?.cash ?: 0.0
+                            val online = cmd?.onlineCash ?: 0.0
                             val bill = (liters * activeCustomer.ratePerLiter)
 
                             Text(
@@ -522,6 +528,14 @@ fun AiMunshiDialog(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF15803D)
+                                )
+                            }
+                            if (online > 0) {
+                                Text(
+                                    text = "ऑनलाइन/UPI जमा: ₹%.0f".format(online),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1D4ED8)
                                 )
                             }
                             if (cmd?.explanationHindi?.isNotBlank() == true) {

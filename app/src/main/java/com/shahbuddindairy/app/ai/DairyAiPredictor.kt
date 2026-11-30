@@ -2,9 +2,9 @@ package com.shahbuddindairy.app.ai
 
 import com.shahbuddindairy.app.data.model.CustomerEntity
 import com.shahbuddindairy.app.data.model.DeliveryEntity
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 data class DemandForecast(
@@ -36,9 +36,20 @@ data class DayHistoryPoint(
 
 /**
  * 100% Offline, Deterministic Local AI Analytics & Prediction Suite.
- * Runs instantly on device with zero cloud API or external latency.
+ * Uses thread-safe java.time.LocalDate and pre-indexed customer lists for zero-lag execution.
  */
 object DairyAiPredictor {
+
+    private val isoFormatter = DateTimeFormatter.ISO_LOCAL_DATE
+    private val shortDayFormatter = DateTimeFormatter.ofPattern("EEE", Locale.US)
+
+    private fun parseDateSafe(dateStr: String): LocalDate? {
+        return try {
+            LocalDate.parse(dateStr.take(10), isoFormatter)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /**
      * Forecasts tomorrow's milk requirements based on customer schedules, alternate-day cycles, and recent patterns.
@@ -54,15 +65,11 @@ object DairyAiPredictor {
         var altScheduled = 0
         var altSkipped = 0
 
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val cal = Calendar.getInstance()
-        try {
-            val d = dateFormat.parse(targetDate)
-            if (d != null) cal.time = d
-        } catch (_: Exception) {}
+        val targetLocal = parseDateSafe(targetDate)
 
-        for (cust in customers.filter { it.isActive == 1 && it.isArchived == 0 }) {
-            val isScheduled = isCustomerScheduledOnDate(cust, targetDate)
+        for (cust in customers) {
+            if (cust.isActive != 1 || cust.isArchived != 0) continue
+            val isScheduled = isCustomerScheduledOnDate(cust, targetDate, targetLocal)
             if (isScheduled) {
                 scheduledCusts++
                 val liters = if (cust.defaultLiters > 0) cust.defaultLiters else 1.0
@@ -78,7 +85,7 @@ object DairyAiPredictor {
         }
 
         val total = totalBuff + totalCow
-        val explanation = "Kal ka estimated demand: %.1fL (Buffalo: %.1fL • Cow: %.1fL). %d customers scheduled (%d alternate on off-cycle)."
+        val explanation = "कल का अनुमानित लोड: %.1fL (भैंस: %.1fL • गाय: %.1fL) • %d ग्राहक (%d अल्टरनेट ऑफ़)"
             .format(Locale.ENGLISH, total, totalBuff, totalCow, scheduledCusts, altSkipped)
 
         return DemandForecast(
@@ -95,25 +102,22 @@ object DairyAiPredictor {
     /**
      * Checks if a customer is scheduled for delivery on the given date based on their frequency and anchor.
      */
-    fun isCustomerScheduledOnDate(customer: CustomerEntity, dateStr: String): Boolean {
+    fun isCustomerScheduledOnDate(
+        customer: CustomerEntity,
+        dateStr: String,
+        parsedTargetDate: LocalDate? = null
+    ): Boolean {
         if (customer.deliveryFrequency != "alternate") return true
         if (customer.frequencyAnchorDate.isBlank()) return true
 
-        return try {
-            val df = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            val anchor = df.parse(customer.frequencyAnchorDate) ?: return true
-            val target = df.parse(dateStr) ?: return true
-            val diffMs = target.time - anchor.time
-            val diffDays = (diffMs / (1000 * 60 * 60 * 24)).toInt()
-            // Even day difference means scheduled on same alternate cycle
-            (diffDays % 2) == 0
-        } catch (e: Exception) {
-            true
-        }
+        val anchor = parseDateSafe(customer.frequencyAnchorDate) ?: return true
+        val target = parsedTargetDate ?: parseDateSafe(dateStr) ?: return true
+        val diffDays = ChronoUnit.DAYS.between(anchor, target)
+        return (diffDays % 2L) == 0L
     }
 
     /**
-     * Evaluates payment risk and creates soft collection reminders.
+     * Evaluates payment risk across all deliveries (kept for backwards compatibility).
      */
     fun evaluatePaymentRisk(
         customer: CustomerEntity,
@@ -121,9 +125,22 @@ object DairyAiPredictor {
         recentDeliveries: List<DeliveryEntity>
     ): CustomerPaymentRisk? {
         if (currentDue <= 0.0) return null
+        val custDeliveries = recentDeliveries.filter { it.customerId == customer.id }
+        return evaluatePaymentRiskForCustomer(customer, currentDue, custDeliveries)
+    }
 
-        val custDeliveries = recentDeliveries
-            .filter { it.customerId == customer.id && !it.isVoid && it.status == "delivered" }
+    /**
+     * O(K log K) fast overload accepting pre-filtered deliveries for a single customer.
+     */
+    fun evaluatePaymentRiskForCustomer(
+        customer: CustomerEntity,
+        currentDue: Double,
+        customerDeliveries: List<DeliveryEntity>
+    ): CustomerPaymentRisk? {
+        if (currentDue <= 0.0) return null
+
+        val custDeliveries = customerDeliveries
+            .filter { !it.isVoid && it.status == "delivered" }
             .sortedByDescending { it.date }
 
         var consecutiveUnpaidDays = 0
@@ -139,8 +156,8 @@ object DairyAiPredictor {
         if (currentDue < 300.0 && consecutiveUnpaidDays < 3) return null
 
         val alertMsg = when {
-            isHighRisk -> "⚠️ Udhari Alert: ₹%.0f (%d din se unpaid)".format(Locale.ENGLISH, currentDue, consecutiveUnpaidDays)
-            else -> "Baaki: ₹%.0f".format(Locale.ENGLISH, currentDue)
+            isHighRisk -> "⚠️ उधारी अलर्ट: ₹%.0f (%d दिन से बकाया)".format(Locale.ENGLISH, currentDue, consecutiveUnpaidDays)
+            else -> "बाकी: ₹%.0f".format(Locale.ENGLISH, currentDue)
         }
 
         return CustomerPaymentRisk(
@@ -154,33 +171,37 @@ object DairyAiPredictor {
     }
 
     /**
-     * Generates a 7-day delivery consumption history for the customer card mini-graph.
+     * Generates a 7-day delivery consumption history across all deliveries (kept for backwards compatibility).
      */
     fun get7DayHistory(
         customerId: Long,
         endDateStr: String,
         allDeliveries: List<DeliveryEntity>
     ): List<DayHistoryPoint> {
-        val df = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val dayLabelDf = SimpleDateFormat("EEE", Locale.US)
-        val list = mutableListOf<DayHistoryPoint>()
+        val custDelivs = allDeliveries.filter { it.customerId == customerId }
+        return get7DayHistoryForCustomer(endDateStr, custDelivs)
+    }
 
-        val cal = Calendar.getInstance()
-        try {
-            val d = df.parse(endDateStr)
-            if (d != null) cal.time = d
-        } catch (_: Exception) {}
+    /**
+     * O(K) fast overload accepting pre-filtered deliveries for a single customer.
+     */
+    fun get7DayHistoryForCustomer(
+        endDateStr: String,
+        customerDeliveries: List<DeliveryEntity>
+    ): List<DayHistoryPoint> {
+        val endDate = parseDateSafe(endDateStr) ?: LocalDate.now()
+        val delivMap = HashMap<String, DeliveryEntity>(customerDeliveries.size)
+        for (d in customerDeliveries) {
+            if (!d.isVoid) {
+                delivMap[d.date] = d
+            }
+        }
 
-        val delivMap = allDeliveries
-            .filter { it.customerId == customerId && !it.isVoid }
-            .associateBy { it.date }
-
-        // Last 7 days ending at endDateStr
+        val list = ArrayList<DayHistoryPoint>(7)
         for (i in 6 downTo 0) {
-            val targetCal = cal.clone() as Calendar
-            targetCal.add(Calendar.DAY_OF_YEAR, -i)
-            val dStr = df.format(targetCal.time)
-            val label = dayLabelDf.format(targetCal.time).take(2).uppercase(Locale.US)
+            val targetDate = endDate.minusDays(i.toLong())
+            val dStr = targetDate.format(isoFormatter)
+            val label = targetDate.format(shortDayFormatter).take(2).uppercase(Locale.US)
 
             val deliv = delivMap[dStr]
             if (deliv != null) {
@@ -189,7 +210,7 @@ object DairyAiPredictor {
                         date = dStr,
                         dayLabel = label,
                         liters = deliv.liters,
-                        isNaga = deliv.status == "skipped",
+                        isNaga = deliv.status == "skipped" || deliv.status == "naga",
                         hasRecord = true
                     )
                 )
@@ -209,10 +230,36 @@ object DairyAiPredictor {
     }
 
     /**
+     * Suggests smart milk quantity if the customer's recent 7-day modal quantity consistently
+     * differs from their defaultLiters (e.g., customer recently shifted from 1.5L to 2.0L).
+     */
+    fun suggestSmartRoutineLiters(
+        customer: CustomerEntity,
+        customerDeliveries: List<DeliveryEntity>,
+        beforeDateStr: String
+    ): Double? {
+        val recentDelivered = customerDeliveries
+            .asSequence()
+            .filter { !it.isVoid && it.status == "delivered" && it.liters > 0.0 && it.date < beforeDateStr }
+            .sortedByDescending { it.date }
+            .take(5)
+            .toList()
+
+        if (recentDelivered.size < 2) return null
+
+        val freq = recentDelivered.groupingBy { it.liters }.eachCount()
+        val dominant = freq.maxByOrNull { it.value } ?: return null
+        if (dominant.value >= 2 && dominant.key != customer.defaultLiters) {
+            return dominant.key
+        }
+        return null
+    }
+
+    /**
      * Generates a polite, respectful WhatsApp reminder message string.
      */
     fun generateSoftReminderText(customerName: String, dueAmount: Double): String {
-        return "Assalamualaikum ${customerName} ji, Shahbuddin Dairy se aapke doodh ka kul ₹%.0f ka hisaab baaki hai. Jab aapko suvidha ho, kripya online/nakad jama karwa dein. Shukriya! — Shahbuddin Dairy"
+        return "Shahbuddin Dairy: ${customerName} जी, आपके दूध का कुल ₹%.0f का हिसाब बाकी है। सुविधा अनुसार ऑनलाइन/नकद जमा करवा दें। धन्यवाद! — Shahbuddin Dairy"
             .format(Locale.ENGLISH, dueAmount)
     }
 }

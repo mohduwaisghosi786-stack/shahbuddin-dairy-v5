@@ -146,67 +146,71 @@ class PrivateAiApiClient(private val context: Context) {
         sslContext.init(null, trustAll, SecureRandom())
 
         val rawSocket = Socket()
-        rawSocket.connect(InetSocketAddress(TAILSCALE_IP, 443), timeoutMs)
-        rawSocket.soTimeout = timeoutMs
+        var sslSocket: SSLSocket? = null
+        try {
+            rawSocket.connect(InetSocketAddress(TAILSCALE_IP, 443), timeoutMs)
+            rawSocket.soTimeout = timeoutMs
 
-        val sslSocket = sslContext.socketFactory.createSocket(
-            rawSocket,
-            TAILSCALE_HOST,
-            443,
-            true
-        ) as SSLSocket
+            sslSocket = (sslContext.socketFactory.createSocket(
+                rawSocket,
+                TAILSCALE_HOST,
+                443,
+                true
+            ) as SSLSocket).also { sock ->
+                val params = sock.sslParameters
+                params.serverNames = listOf(SNIHostName(TAILSCALE_HOST))
+                sock.sslParameters = params
+                sock.startHandshake()
+            }
 
-        val params = sslSocket.sslParameters
-        params.serverNames = listOf(SNIHostName(TAILSCALE_HOST))
-        sslSocket.sslParameters = params
-        sslSocket.startHandshake()
+            val writer = OutputStreamWriter(sslSocket.outputStream, "UTF-8")
+            val reader = BufferedReader(InputStreamReader(sslSocket.inputStream, "UTF-8"))
 
-        val writer = OutputStreamWriter(sslSocket.outputStream, "UTF-8")
-        val reader = BufferedReader(InputStreamReader(sslSocket.inputStream, "UTF-8"))
+            val reqBuilder = StringBuilder()
+            reqBuilder.append("$method $path HTTP/1.1\r\n")
+            reqBuilder.append("Host: $TAILSCALE_HOST\r\n")
+            reqBuilder.append("User-Agent: ShahbuddinDairy-Android/11.0\r\n")
+            reqBuilder.append("Accept: application/json\r\n")
+            reqBuilder.append("Accept-Encoding: identity\r\n")
+            reqBuilder.append("Connection: close\r\n")
+            if (apiKey.isNotBlank()) {
+                reqBuilder.append("Authorization: Bearer $apiKey\r\n")
+            }
 
-        val reqBuilder = StringBuilder()
-        reqBuilder.append("$method $path HTTP/1.1\r\n")
-        reqBuilder.append("Host: $TAILSCALE_HOST\r\n")
-        reqBuilder.append("User-Agent: ShahbuddinDairy-Android/11.0\r\n")
-        reqBuilder.append("Accept: application/json\r\n")
-        reqBuilder.append("Accept-Encoding: identity\r\n")
-        reqBuilder.append("Connection: close\r\n")
-        if (apiKey.isNotBlank()) {
-            reqBuilder.append("Authorization: Bearer $apiKey\r\n")
-        }
+            if (bodyJson != null) {
+                val bytes = bodyJson.toByteArray(Charsets.UTF_8)
+                reqBuilder.append("Content-Type: application/json; charset=UTF-8\r\n")
+                reqBuilder.append("Content-Length: ${bytes.size}\r\n")
+                reqBuilder.append("\r\n")
+                reqBuilder.append(bodyJson)
+            } else {
+                reqBuilder.append("\r\n")
+            }
 
-        if (bodyJson != null) {
-            val bytes = bodyJson.toByteArray(Charsets.UTF_8)
-            reqBuilder.append("Content-Type: application/json; charset=UTF-8\r\n")
-            reqBuilder.append("Content-Length: ${bytes.size}\r\n")
-            reqBuilder.append("\r\n")
-            reqBuilder.append(bodyJson)
-        } else {
-            reqBuilder.append("\r\n")
-        }
+            writer.write(reqBuilder.toString())
+            writer.flush()
 
-        writer.write(reqBuilder.toString())
-        writer.flush()
+            val fullResponse = reader.readText()
+            val headerEnd = fullResponse.indexOf("\r\n\r\n")
+            if (headerEnd < 0) return fullResponse
 
-        val fullResponse = reader.readText()
-        sslSocket.close()
+            val headers = fullResponse.substring(0, headerEnd)
+            val body = fullResponse.substring(headerEnd + 4)
 
-        val headerEnd = fullResponse.indexOf("\r\n\r\n")
-        if (headerEnd < 0) return fullResponse
+            // Check HTTP response status
+            val firstLine = headers.lines().firstOrNull() ?: ""
+            if (!firstLine.contains("200") && !firstLine.contains("201")) {
+                throw Exception("HTTP Error: $firstLine")
+            }
 
-        val headers = fullResponse.substring(0, headerEnd)
-        val body = fullResponse.substring(headerEnd + 4)
-
-        // Check HTTP response status
-        val firstLine = headers.lines().firstOrNull() ?: ""
-        if (!firstLine.contains("200") && !firstLine.contains("201")) {
-            throw Exception("HTTP Error: $firstLine")
-        }
-
-        return if (headers.contains("transfer-encoding: chunked", ignoreCase = true)) {
-            dechunk(body)
-        } else {
-            body
+            return if (headers.contains("transfer-encoding: chunked", ignoreCase = true)) {
+                dechunk(body)
+            } else {
+                body
+            }
+        } finally {
+            runCatching { sslSocket?.close() }
+            runCatching { rawSocket.close() }
         }
     }
 
@@ -251,29 +255,30 @@ class PrivateAiApiClient(private val context: Context) {
             executeTailscaleRequest(path, method, bodyJson, timeoutMs)
         } else {
             val conn = parsed.openConnection() as HttpURLConnection
-            conn.connectTimeout = timeoutMs
-            conn.readTimeout = timeoutMs
-            conn.requestMethod = method
-            conn.setRequestProperty("Accept", "application/json")
-            if (apiKey.isNotBlank()) {
-                conn.setRequestProperty("Authorization", "Bearer $apiKey")
-            }
-            if (bodyJson != null) {
-                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                conn.doOutput = true
-                OutputStreamWriter(conn.outputStream, "UTF-8").use {
-                    it.write(bodyJson)
-                    it.flush()
+            try {
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
+                conn.requestMethod = method
+                conn.setRequestProperty("Accept", "application/json")
+                if (apiKey.isNotBlank()) {
+                    conn.setRequestProperty("Authorization", "Bearer $apiKey")
                 }
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
+                if (bodyJson != null) {
+                    conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    conn.doOutput = true
+                    OutputStreamWriter(conn.outputStream, "UTF-8").use {
+                        it.write(bodyJson)
+                        it.flush()
+                    }
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    throw Exception("HTTP $code")
+                }
+                BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }
+            } finally {
                 conn.disconnect()
-                throw Exception("HTTP $code")
             }
-            val res = BufferedReader(InputStreamReader(conn.inputStream, "UTF-8")).use { it.readText() }
-            conn.disconnect()
-            res
         }
     }
 
@@ -384,6 +389,7 @@ class PrivateAiApiClient(private val context: Context) {
                   "name": "Customer name or null",
                   "liters": 0.0 or null,
                   "cash_paid": 0.0 or null,
+                  "online_paid": 0.0 or null,
                   "is_naga": true or false
                 }
                 Output ONLY the JSON object.
@@ -429,6 +435,10 @@ class PrivateAiApiClient(private val context: Context) {
                     parsedJson.get("cash_paid").asDouble
                 } else null
 
+                val extractedOnline = if (parsedJson.has("online_paid") && !parsedJson.get("online_paid").isJsonNull) {
+                    parsedJson.get("online_paid").asDouble
+                } else null
+
                 val extractedIsNaga = if (parsedJson.has("is_naga") && !parsedJson.get("is_naga").isJsonNull) {
                     parsedJson.get("is_naga").asBoolean
                 } else false
@@ -450,6 +460,9 @@ class PrivateAiApiClient(private val context: Context) {
                     if (extractedCash != null && extractedCash > 0) {
                         append(" • नकद जमा ₹%.0f".format(extractedCash))
                     }
+                    if (extractedOnline != null && extractedOnline > 0) {
+                        append(" • ऑनलाइन/UPI ₹%.0f".format(extractedOnline))
+                    }
                 }
 
                 val command = DairyAiMunshiCommand(
@@ -458,6 +471,7 @@ class PrivateAiApiClient(private val context: Context) {
                     confidence = if (matchedCustomer != null) 0.95f else 0.7f,
                     liters = extractedLiters,
                     cash = extractedCash,
+                    onlineCash = extractedOnline,
                     isNaga = extractedIsNaga,
                     rawText = trimmed,
                     explanationHindi = explanation

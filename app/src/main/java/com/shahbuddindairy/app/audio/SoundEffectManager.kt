@@ -12,6 +12,8 @@ import android.os.VibratorManager
 import android.util.Log
 import com.shahbuddindairy.app.R
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -74,6 +76,9 @@ class SoundEffectManager private constructor(private val context: Context) {
     private var soundPool: SoundPool? = null
     private val soundIdMap = mutableMapOf<SoundEvent, Int>()
     private val loadedSounds = mutableSetOf<Int>()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var isReleased = false
 
     // Master Settings
     var isMasterSoundEnabled: Boolean
@@ -124,7 +129,9 @@ class SoundEffectManager private constructor(private val context: Context) {
             }
 
             soundPool = sp
-            loadAllSounds()
+            ioScope.launch {
+                loadAllSounds()
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error initializing SoundPool: ${e.message}", e)
         }
@@ -284,8 +291,14 @@ class SoundEffectManager private constructor(private val context: Context) {
 
     fun release() {
         try {
+            isReleased = true
             soundPool?.release()
             soundPool = null
+            soundIdMap.clear()
+            loadedSounds.clear()
+            synchronized(SoundEffectManager) {
+                instance = null
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Error releasing SoundPool: ${e.message}")
         }

@@ -888,10 +888,15 @@ object PdfReportGenerator {
             }
 
             // Pagination calculation (7 cards on Page 1, 9 cards on subsequent pages)
+            val allCollections = cashReceipts + onlineReceipts
+            val unpaidToday = customerRows.filter { it.isDelivered && it.paid <= 0.0 }
+            val collectionChunks = if (allCollections.isEmpty()) listOf(emptyList()) else allCollections.chunked(24)
+            val unpaidChunks = if (unpaidToday.isEmpty()) emptyList() else unpaidToday.chunked(24)
+
             val page1Cards = customerRows.take(7)
             val remCards = customerRows.drop(7)
             val remChunks = if (remCards.isNotEmpty()) remCards.chunked(9) else emptyList()
-            val totalPages = 1 + remChunks.size + 1 // Page 1 + subsequent card pages + Final Seal page
+            val totalPages = 1 + remChunks.size + collectionChunks.size + unpaidChunks.size + 1
 
             // ==========================================
             // PAGE 1: BRAND HEADER, KPIS & CUSTOMER CARDS (1..7)
@@ -1015,8 +1020,141 @@ object PdfReportGenerator {
                 document.finishPage(page)
             }
 
+            var nextPageNum = 2 + remChunks.size
+
             // ==========================================
-            // FINAL PAGE: RECONCILIATION, RECEIPTS, TOP ACCOUNTS & DIGITAL SEAL
+            // FULL-WIDTH COLLECTIONS PAGES (100% ALL PAYERS, ZERO TRUNCATION)
+            // ==========================================
+            val rowAltBg = Paint().apply { color = Color.rgb(248, 250, 252); style = Paint.Style.FILL; isAntiAlias = true }
+            val modeCashPaint = Paint(textGreenBold).apply { textSize = 11f; textAlign = Paint.Align.CENTER }
+            val modeOnlinePaint = Paint(textBlueBold).apply { textSize = 11f; textAlign = Paint.Align.CENTER }
+
+            for (cChunkIdx in collectionChunks.indices) {
+                val pInfo = PdfDocument.PageInfo.Builder(MOBILE_PAGE_WIDTH, MOBILE_PAGE_HEIGHT, nextPageNum).create()
+                val p = document.startPage(pInfo)
+                val c = p.canvas
+
+                drawMobileBrandHeader(c, "आज की पूरी वसूली विवरण", "All Cash & Online Collections", date)
+
+                // Summary Strip (y: 78f..126f)
+                val sumR = RectF(20f, 78f, 580f, 126f)
+                c.drawRoundRect(sumR, 8f, 8f, greenCardBg); c.drawRoundRect(sumR, 8f, 8f, greenCardBorder)
+                c.drawText("💵 नकद: ₹%,.0f (${cashReceipts.size})".format(totalCash), 34f, 107f, textGreenBold)
+                c.drawText("📲 ऑनलाइन: ₹%,.0f (${onlineReceipts.size})".format(totalOnline), 265f, 107f, textBlueBold)
+                c.drawText("कुल: ₹%,.0f".format(totalCollected), 566f, 107f, Paint(textDarkBold).apply { textSize = 15f; textAlign = Paint.Align.RIGHT })
+
+                val chunk = collectionChunks[cChunkIdx]
+                val startNo = cChunkIdx * 24 + 1
+                val endNo = cChunkIdx * 24 + chunk.size
+                c.drawText(
+                    if (allCollections.isEmpty()) "आज कोई वसूली दर्ज नहीं हुई" else "वसूली सूची ($startNo से $endNo • कुल ${allCollections.size} ग्राहक)",
+                    20f, 148f, secTitlePaint
+                )
+
+                // Table Header (y: 158f..188f)
+                val tblTop = 158f
+                val headR = RectF(20f, tblTop, 580f, tblTop + 30f)
+                c.drawRoundRect(headR, 6f, 6f, emeraldSolidBg)
+                val thPaint = Paint().apply { color = Color.WHITE; textSize = 12f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); isAntiAlias = true; isSubpixelText = true }
+                c.drawText("#", 32f, tblTop + 20f, thPaint)
+                c.drawText("ग्राहक का नाम", 64f, tblTop + 20f, thPaint)
+                c.drawText("माध्यम", 370f, tblTop + 20f, Paint(thPaint).apply { textAlign = Paint.Align.CENTER })
+                c.drawText("समय", 455f, tblTop + 20f, Paint(thPaint).apply { textAlign = Paint.Align.CENTER })
+                c.drawText("जमा राशि", 566f, tblTop + 20f, Paint(thPaint).apply { textAlign = Paint.Align.RIGHT })
+
+                var rowY = tblTop + 34f
+                val rowH = 33f
+                if (chunk.isEmpty()) {
+                    c.drawText("आज किसी ग्राहक से नकद या ऑनलाइन राशि प्राप्त नहीं हुई।", 300f, rowY + 30f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 13.5f })
+                } else {
+                    for ((idx, item) in chunk.withIndex()) {
+                        val globalIdx = startNo + idx
+                        val rowR = RectF(20f, rowY, 580f, rowY + rowH)
+                        if (idx % 2 == 1) {
+                            c.drawRoundRect(rowR, 4f, 4f, rowAltBg)
+                        }
+                        c.drawLine(20f, rowY + rowH, 580f, rowY + rowH, dividerThin)
+
+                        c.drawText("$globalIdx.", 32f, rowY + 22f, textMuted)
+                        c.drawText(item.name.take(26), 64f, rowY + 22f, Paint(textDarkBold).apply { textSize = 13.5f })
+
+                        val isCash = item.mode.equals("Cash", ignoreCase = true)
+                        val modePill = RectF(336f, rowY + 6f, 404f, rowY + 27f)
+                        c.drawRoundRect(modePill, 5f, 5f, if (isCash) greenCardBg else blueCardBg)
+                        c.drawRoundRect(modePill, 5f, 5f, if (isCash) greenCardBorder else blueCardBorder)
+                        c.drawText(if (isCash) "नकद" else "ऑनलाइन", 370f, rowY + 21f, if (isCash) modeCashPaint else modeOnlinePaint)
+
+                        c.drawText(item.time.take(8), 455f, rowY + 22f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 11.5f })
+                        c.drawText("₹%,.0f".format(item.amount), 566f, rowY + 22f, Paint(if (isCash) textGreenBold else textBlueBold).apply { textAlign = Paint.Align.RIGHT; textSize = 14.5f })
+                        rowY += rowH
+                    }
+                }
+
+                drawMobileBrandFooter(c, nextPageNum, totalPages, date)
+                document.finishPage(p)
+                nextPageNum++
+            }
+
+            // ==========================================
+            // FULL-WIDTH UNPAID DELIVERIES PAGES (WHO DID NOT PAY TODAY)
+            // ==========================================
+            val totalUnpaidBillToday = unpaidToday.sumOf { it.bill }
+            for (uChunkIdx in unpaidChunks.indices) {
+                val pInfo = PdfDocument.PageInfo.Builder(MOBILE_PAGE_WIDTH, MOBILE_PAGE_HEIGHT, nextPageNum).create()
+                val p = document.startPage(pInfo)
+                val c = p.canvas
+
+                drawMobileBrandHeader(c, "आज उधार / बकाया सूची", "Unpaid Deliveries Today", date)
+
+                // Summary Strip (y: 78f..126f)
+                val sumR = RectF(20f, 78f, 580f, 126f)
+                c.drawRoundRect(sumR, 8f, 8f, redCardBg); c.drawRoundRect(sumR, 8f, 8f, redCardBorder)
+                c.drawText("⏳ आज पैसे नहीं दिए: ${unpaidToday.size} ग्राहक", 34f, 107f, textRedBold)
+                c.drawText("आज का उधार बिल: ₹%,.0f".format(totalUnpaidBillToday), 566f, 107f, Paint(textRedBold).apply { textSize = 14.5f; textAlign = Paint.Align.RIGHT })
+
+                val chunk = unpaidChunks[uChunkIdx]
+                val startNo = uChunkIdx * 24 + 1
+                val endNo = uChunkIdx * 24 + chunk.size
+                c.drawText("उधार ग्राहक ($startNo से $endNo • कुल ${unpaidToday.size})", 20f, 148f, secTitlePaint)
+
+                // Table Header (y: 158f..188f)
+                val tblTop = 158f
+                val headR = RectF(20f, tblTop, 580f, tblTop + 30f)
+                c.drawRoundRect(headR, 6f, 6f, Paint().apply { color = Color.rgb(185, 28, 28); style = Paint.Style.FILL; isAntiAlias = true })
+                val thPaint = Paint().apply { color = Color.WHITE; textSize = 12f; typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD); isAntiAlias = true; isSubpixelText = true }
+                c.drawText("#", 32f, tblTop + 20f, thPaint)
+                c.drawText("ग्राहक का नाम", 64f, tblTop + 20f, thPaint)
+                c.drawText("दूध", 355f, tblTop + 20f, Paint(thPaint).apply { textAlign = Paint.Align.CENTER })
+                c.drawText("आज बिल", 445f, tblTop + 20f, Paint(thPaint).apply { textAlign = Paint.Align.RIGHT })
+                c.drawText("कुल बकाया", 566f, tblTop + 20f, Paint(thPaint).apply { textAlign = Paint.Align.RIGHT })
+
+                var rowY = tblTop + 34f
+                val rowH = 33f
+                for ((idx, item) in chunk.withIndex()) {
+                    val globalIdx = startNo + idx
+                    val rowR = RectF(20f, rowY, 580f, rowY + rowH)
+                    if (idx % 2 == 1) {
+                        c.drawRoundRect(rowR, 4f, 4f, rowAltBg)
+                    }
+                    c.drawLine(20f, rowY + rowH, 580f, rowY + rowH, dividerThin)
+
+                    c.drawText("$globalIdx.", 32f, rowY + 22f, textMuted)
+                    c.drawText(item.customer.name.take(25), 64f, rowY + 22f, Paint(textDarkBold).apply { textSize = 13.5f })
+                    c.drawText("%.1fL".format(item.liters), 355f, rowY + 22f, Paint(textDark).apply { textAlign = Paint.Align.CENTER; textSize = 13f })
+                    c.drawText("₹%,.0f".format(item.bill), 445f, rowY + 22f, Paint(textDarkBold).apply { textAlign = Paint.Align.RIGHT; textSize = 13.5f })
+                    val netStr = if (item.netBal > 0) "₹%,.0f".format(item.netBal) else if (item.netBal < 0) "एडवांस ₹%,.0f".format(-item.netBal) else "₹0"
+                    val netPaint = if (item.netBal > 0) textRedBold else textGreenBold
+                    c.drawText(netStr, 566f, rowY + 22f, Paint(netPaint).apply { textAlign = Paint.Align.RIGHT; textSize = 13.5f })
+                    rowY += rowH
+                }
+
+                drawMobileBrandFooter(c, nextPageNum, totalPages, date)
+                document.finishPage(p)
+                nextPageNum++
+            }
+
+            // ==========================================
+            // FINAL PAGE: RECONCILIATION, TOP ACCOUNTS & DIGITAL SEAL
             // ==========================================
             val pFinalInfo = PdfDocument.PageInfo.Builder(MOBILE_PAGE_WIDTH, MOBILE_PAGE_HEIGHT, totalPages).create()
             val pageFinal = document.startPage(pFinalInfo)
@@ -1047,134 +1185,80 @@ object PdfReportGenerator {
                 rRowY += 24f
             }
 
-            // Section 2: Itemized Collections Breakdown (y: 275f..485f)
-            cFinal.drawText("2. आज की प्राप्त वसूली विवरण (Itemized Collections)", 20f, 280f, secTitlePaint)
+            // Section 2: Top Accounts (y: 280f..505f)
             val collW = 275f
-            val collH = 195f
-
-            // Cash Receipts Box (Left)
-            val cashR = RectF(20f, 290f, 20f + collW, 290f + collH)
-            cFinal.drawRoundRect(cashR, 6f, 6f, cardBg); cFinal.drawRoundRect(cashR, 6f, 6f, cardBorder)
-            val cashHeadR = RectF(20f, 290f, 20f + collW, 316f)
-            cFinal.drawRoundRect(cashHeadR, 6f, 6f, greenCardBg); cFinal.drawRoundRect(cashHeadR, 6f, 6f, greenCardBorder)
-            cFinal.drawText("💵 नकद वसूली: ₹%,.2f".format(totalCash), 32f, 308f, textGreenBold)
-
-            var cY = 334f
-            if (cashReceipts.isNotEmpty()) {
-                val showCash = cashReceipts.take(6)
-                for (cr in showCash) {
-                    cFinal.drawText(cr.name, 32f, cY, textDark)
-                    cFinal.drawText("₹%,.0f".format(cr.amount), 282f, cY, Paint(textGreenBold).apply { textAlign = Paint.Align.RIGHT })
-                    cFinal.drawLine(32f, cY + 4f, 282f, cY + 4f, dividerThin)
-                    cY += 20f
-                }
-                if (cashReceipts.size > 6) {
-                    val remCash = cashReceipts.drop(6).sumOf { it.amount }
-                    cFinal.drawText("+ ${cashReceipts.size - 6} अन्य नकद प्राप्तियां", 32f, cY, textMuted)
-                    cFinal.drawText("₹%,.0f".format(remCash), 282f, cY, Paint(textGreenBold).apply { textAlign = Paint.Align.RIGHT })
-                }
-            } else {
-                cFinal.drawText("आज कोई नकद वसूली नहीं", 32f, cY + 16f, textMuted)
-            }
-
-            // Online Receipts Box (Right)
-            val onlineR = RectF(305f, 290f, 305f + collW, 290f + collH)
-            cFinal.drawRoundRect(onlineR, 6f, 6f, cardBg); cFinal.drawRoundRect(onlineR, 6f, 6f, cardBorder)
-            val onlineHeadR = RectF(305f, 290f, 305f + collW, 316f)
-            cFinal.drawRoundRect(onlineHeadR, 6f, 6f, blueCardBg); cFinal.drawRoundRect(onlineHeadR, 6f, 6f, blueCardBorder)
-            cFinal.drawText("📲 ऑनलाइन वसूली: ₹%,.2f".format(totalOnline), 317f, 308f, textBlueBold)
-
-            var oY = 334f
-            if (onlineReceipts.isNotEmpty()) {
-                val showOnline = onlineReceipts.take(6)
-                for (or_ in showOnline) {
-                    cFinal.drawText(or_.name, 317f, oY, textDark)
-                    cFinal.drawText("₹%,.0f".format(or_.amount), 568f, oY, Paint(textBlueBold).apply { textAlign = Paint.Align.RIGHT })
-                    cFinal.drawLine(317f, oY + 4f, 568f, oY + 4f, dividerThin)
-                    oY += 20f
-                }
-                if (onlineReceipts.size > 6) {
-                    val remOnline = onlineReceipts.drop(6).sumOf { it.amount }
-                    cFinal.drawText("+ ${onlineReceipts.size - 6} अन्य ऑनलाइन प्राप्तियां", 317f, oY, textMuted)
-                    cFinal.drawText("₹%,.0f".format(remOnline), 568f, oY, Paint(textBlueBold).apply { textAlign = Paint.Align.RIGHT })
-                }
-            } else {
-                cFinal.drawText("आज कोई ऑनलाइन वसूली नहीं", 317f, oY + 16f, textMuted)
-            }
-
-            // Section 3: Top Accounts (y: 500f..700f)
-            cFinal.drawText("3. प्रमुख बकायादार एवं अग्रिम खाते (Top Accounts)", 20f, 508f, secTitlePaint)
-            val actH = 185f
+            cFinal.drawText("2. प्रमुख बकायादार एवं अग्रिम खाते (Top Accounts)", 20f, 286f, secTitlePaint)
+            val actH = 215f
 
             // Top Debtors Box (Left)
-            val debtorR = RectF(20f, 516f, 20f + collW, 516f + actH)
+            val debtorR = RectF(20f, 296f, 20f + collW, 296f + actH)
             cFinal.drawRoundRect(debtorR, 6f, 6f, cardBg); cFinal.drawRoundRect(debtorR, 6f, 6f, cardBorder)
-            val debtorHeadR = RectF(20f, 516f, 20f + collW, 542f)
+            val debtorHeadR = RectF(20f, 296f, 20f + collW, 324f)
             cFinal.drawRoundRect(debtorHeadR, 6f, 6f, redCardBg); cFinal.drawRoundRect(debtorHeadR, 6f, 6f, redCardBorder)
-            cFinal.drawText("🚨 शीर्ष बकायादार (Top Dues)", 32f, 534f, textRedBold)
+            cFinal.drawText("🚨 शीर्ष बकायादार (Top Dues)", 32f, 315f, textRedBold)
 
-            var dY = 560f
-            val showDues = dueList.take(6)
+            var dY = 344f
+            val showDues = dueList.take(8)
             for ((dName, dBal) in showDues) {
-                cFinal.drawText(dName, 32f, dY, textDark)
+                cFinal.drawText(dName.take(18), 32f, dY, textDark)
                 cFinal.drawText("₹%,.0f".format(dBal), 282f, dY, Paint(textRedBold).apply { textAlign = Paint.Align.RIGHT })
                 cFinal.drawLine(32f, dY + 4f, 282f, dY + 4f, dividerThin)
-                dY += 20f
+                dY += 21f
             }
 
             // Top Advances Box (Right)
-            val advR = RectF(305f, 516f, 305f + collW, 516f + actH)
+            val advR = RectF(305f, 296f, 305f + collW, 296f + actH)
             cFinal.drawRoundRect(advR, 6f, 6f, cardBg); cFinal.drawRoundRect(advR, 6f, 6f, cardBorder)
-            val advHeadR = RectF(305f, 516f, 305f + collW, 542f)
+            val advHeadR = RectF(305f, 296f, 305f + collW, 324f)
             cFinal.drawRoundRect(advHeadR, 6f, 6f, greenCardBg); cFinal.drawRoundRect(advHeadR, 6f, 6f, greenCardBorder)
-            cFinal.drawText("🟢 शीर्ष अग्रिम खाते (Top Advances)", 317f, 534f, textGreenBold)
+            cFinal.drawText("🟢 शीर्ष अग्रिम खाते (Top Advances)", 317f, 315f, textGreenBold)
 
-            var aY = 560f
-            val showAdvances = advanceList.take(6)
+            var aY = 344f
+            val showAdvances = advanceList.take(8)
             for ((aName, aBal) in showAdvances) {
-                cFinal.drawText(aName, 317f, aY, textDark)
+                cFinal.drawText(aName.take(18), 317f, aY, textDark)
                 cFinal.drawText("₹%,.0f".format(aBal), 568f, aY, Paint(textGreenBold).apply { textAlign = Paint.Align.RIGHT })
                 cFinal.drawLine(317f, aY + 4f, 568f, aY + 4f, dividerThin)
-                aY += 20f
+                aY += 21f
             }
 
-            // Section 4: Official Digital Seal & Certification Box (y: 715f..1040f)
-            cFinal.drawText("4. आधिकारिक सत्यापन एवं डिजिटल मुहर (Official Certification)", 20f, 722f, secTitlePaint)
-            val sealOuter = RectF(20f, 730f, 580f, 1045f)
+            // Section 3: Official Digital Seal & Certification Box (y: 530f..980f)
+            cFinal.drawText("3. आधिकारिक सत्यापन एवं डिजिटल मुहर (Official Certification)", 20f, 540f, secTitlePaint)
+            val sealOuter = RectF(20f, 550f, 580f, 940f)
             val sealBg = Paint().apply { color = Color.rgb(255, 253, 248); style = Paint.Style.FILL; isAntiAlias = true }
             val sealBorderOuter = Paint().apply { color = Color.rgb(22, 101, 52); style = Paint.Style.STROKE; strokeWidth = 1.8f; isAntiAlias = true }
             val sealBorderInner = Paint().apply { color = Color.rgb(187, 247, 208); style = Paint.Style.STROKE; strokeWidth = 1f; isAntiAlias = true }
 
             cFinal.drawRoundRect(sealOuter, 8f, 8f, sealBg)
             cFinal.drawRoundRect(sealOuter, 8f, 8f, sealBorderOuter)
-            cFinal.drawRoundRect(RectF(24f, 734f, 576f, 1041f), 6f, 6f, sealBorderInner)
+            cFinal.drawRoundRect(RectF(24f, 554f, 576f, 936f), 6f, 6f, sealBorderInner)
 
             // Emblem
             val embCenter = 300f
-            val embY = 766f
+            val embY = 592f
             val badgePaint = Paint().apply { color = Color.rgb(22, 101, 52); style = Paint.Style.FILL; isAntiAlias = true }
-            cFinal.drawCircle(embCenter, embY, 22f, badgePaint)
-            cFinal.drawCircle(embCenter, embY, 18f, Paint().apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 1.2f; isAntiAlias = true })
-            cFinal.drawText("SD", embCenter, embY + 6.5f, Paint().apply {
+            cFinal.drawCircle(embCenter, embY, 24f, badgePaint)
+            cFinal.drawCircle(embCenter, embY, 20f, Paint().apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 1.2f; isAntiAlias = true })
+            cFinal.drawText("SD", embCenter, embY + 7f, Paint().apply {
                 color = Color.WHITE
-                textSize = 15f
+                textSize = 16f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
                 isAntiAlias = true
                 isSubpixelText = true
             })
 
-            cFinal.drawText("SHAHBUDDIN DAIRY BAREILLY", embCenter, 804f, Paint().apply {
+            cFinal.drawText("SHAHBUDDIN DAIRY BAREILLY", embCenter, 634f, Paint().apply {
                 color = Color.rgb(22, 101, 52)
-                textSize = 15f
+                textSize = 16f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
                 isAntiAlias = true
                 isSubpixelText = true
             })
-            cFinal.drawText("प्रमाणित दैनिक व्यापार विवरण एवं डिजिटल खाता बही", embCenter, 818f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 11.5f })
+            cFinal.drawText("प्रमाणित दैनिक व्यापार विवरण एवं डिजिटल खाता बही", embCenter, 650f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 12f })
 
-            cFinal.drawLine(35f, 826f, 565f, 826f, dividerThin)
+            cFinal.drawLine(35f, 662f, 565f, 662f, dividerThin)
 
             // Certification Statement
             val certText1 = "प्रमाणित किया जाता है कि यह दैनिक विवरण शाहबुद्दीन डेयरी के वास्तविक"
@@ -1182,16 +1266,16 @@ object PdfReportGenerator {
             val certText3 = "वितरण, वित्तीय लेन-देन, वसूली एवं बकाया पूर्णतः सत्यापित हैं।"
             val certPaint = Paint().apply {
                 color = Color.rgb(51, 65, 85)
-                textSize = 11.5f
+                textSize = 12f
                 textAlign = Paint.Align.CENTER
                 isAntiAlias = true
                 isSubpixelText = true
             }
-            cFinal.drawText(certText1, embCenter, 842f, certPaint)
-            cFinal.drawText(certText2, embCenter, 858f, certPaint)
-            cFinal.drawText(certText3, embCenter, 874f, certPaint)
+            cFinal.drawText(certText1, embCenter, 684f, certPaint)
+            cFinal.drawText(certText2, embCenter, 702f, certPaint)
+            cFinal.drawText(certText3, embCenter, 720f, certPaint)
 
-            cFinal.drawLine(35f, 884f, 565f, 884f, dividerThin)
+            cFinal.drawLine(35f, 734f, 565f, 734f, dividerThin)
 
             // Details Grid
             val dLabels = listOf(
@@ -1199,27 +1283,27 @@ object PdfReportGenerator {
                 "आधिकारिक पता:" to OFFICIAL_ADDRESS,
                 "प्रोपराइटर हेल्पलाइन:" to "मो० $OWNER_WHATSAPP_PHONE (बरेली)",
                 "रिपोर्ट जारी दिनांक:" to ("$date • " + SimpleDateFormat("hh:mm a", Locale.US).format(Date())),
-                "सॉफ्टवेयर संस्करण:" to "Shahbuddin Dairy App v9.3 (Official Release)"
+                "सॉफ्टवेयर संस्करण:" to "Shahbuddin Dairy App v9.6 (Official Release)"
             )
 
-            var detY = 904f
+            var detY = 758f
             for ((lbl, val_) in dLabels) {
                 cFinal.drawText(lbl, 35f, detY, textMuted)
-                cFinal.drawText(val_, 165f, detY, textDarkBold)
-                detY += 19f
+                cFinal.drawText(val_, 170f, detY, textDarkBold)
+                detY += 21f
             }
 
             // Signatory & Seal Stamps
-            cFinal.drawLine(350f, 985f, 560f, 985f, Paint().apply { color = Color.rgb(71, 85, 105); strokeWidth = 1.2f })
-            cFinal.drawText("अधिकृत हस्ताक्षरकर्ता / प्रोपराइटर", 455f, 1002f, Paint(textDarkBold).apply { textAlign = Paint.Align.CENTER; textSize = 11.5f })
-            cFinal.drawText("Shahbuddin Dairy Bareilly (U.P.)", 455f, 1018f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 10f })
+            cFinal.drawLine(350f, 895f, 560f, 895f, Paint().apply { color = Color.rgb(71, 85, 105); strokeWidth = 1.2f })
+            cFinal.drawText("अधिकृत हस्ताक्षरकर्ता / प्रोपराइटर", 455f, 912f, Paint(textDarkBold).apply { textAlign = Paint.Align.CENTER; textSize = 11.5f })
+            cFinal.drawText("Shahbuddin Dairy Bareilly (U.P.)", 455f, 926f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 10f })
 
             // Official Stamp Badge on Left
-            val stampR = RectF(35f, 955f, 240f, 1030f)
+            val stampR = RectF(35f, 860f, 240f, 930f)
             val stampBorder = Paint().apply { color = Color.rgb(22, 101, 52); style = Paint.Style.STROKE; strokeWidth = 1.4f; isAntiAlias = true }
             cFinal.drawRoundRect(stampR, 5f, 5f, greenCardBg); cFinal.drawRoundRect(stampR, 5f, 5f, stampBorder)
-            cFinal.drawText("★ OFFICIAL DIGITAL SEAL ★", 137f, 975f, Paint(textGreenBold).apply { textAlign = Paint.Align.CENTER; textSize = 11f })
-            cFinal.drawText("VERIFIED & AUDITED", 137f, 995f, Paint().apply {
+            cFinal.drawText("★ OFFICIAL DIGITAL SEAL ★", 137f, 880f, Paint(textGreenBold).apply { textAlign = Paint.Align.CENTER; textSize = 11f })
+            cFinal.drawText("VERIFIED & AUDITED", 137f, 900f, Paint().apply {
                 color = Color.rgb(22, 101, 52)
                 textSize = 13.5f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -1227,7 +1311,7 @@ object PdfReportGenerator {
                 isAntiAlias = true
                 isSubpixelText = true
             })
-            cFinal.drawText("RECORDS 100% RECONCILED", 137f, 1014f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 9.5f })
+            cFinal.drawText("RECORDS 100% RECONCILED", 137f, 918f, Paint(textMuted).apply { textAlign = Paint.Align.CENTER; textSize = 9.5f })
 
             drawMobileBrandFooter(cFinal, totalPages, totalPages, date)
             document.finishPage(pageFinal)

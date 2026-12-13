@@ -147,9 +147,6 @@ fun DashboardScreen(
             }
         }
 
-        // LIVE BREAKING NEWS TICKER (V9.2)
-        LiveBreakingNewsTicker(headlines = uiState.tickerHeadlines)
-
         if (uiState.isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = colorScheme.primary)
@@ -163,6 +160,47 @@ fun DashboardScreen(
                     .padding(bottom = 80.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // QUICK RUNNER MODE CTA
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colorScheme.primary,
+                    tonalElevation = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigateToDailyTask() }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Route, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text("रनर मोड खोलें (Runner Mode)", fontSize = 15.5.sp, fontWeight = FontWeight.Black, color = Color.White)
+                                Text(
+                                    "${uiState.deliveredCount}/${uiState.totalActiveCustomers} पूर्ण • ${uiState.pendingCount} बाकी",
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                    }
+                }
+
                 // 1. EXECUTIVE 4-KPI SUMMARY GRID
                 Row(
                     modifier = Modifier.fillMaxWidth(),

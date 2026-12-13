@@ -3,7 +3,6 @@ package com.shahbuddindairy.app.ui.screens.runner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,7 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -67,13 +67,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,10 +106,12 @@ private val DaylightCrimson = Color(0xFFB91C1C)
 @Composable
 fun DailyTaskRunnerCard(
     item: DailyCustomerCardItem,
+    selectedDate: String,
     currentIndex: Int,
     totalCount: Int,
     onPrev: () -> Unit,
     onNext: () -> Unit,
+    onTrackerDateSelected: (String) -> Unit,
     onQuantityChanged: (String) -> Unit,
     onCashChanged: (String) -> Unit,
     onAddCashDelta: (Double, Double) -> Unit,
@@ -127,22 +132,13 @@ fun DailyTaskRunnerCard(
     onDueEditClicked: () -> Unit,
     onAdvanceEditClicked: () -> Unit,
     onMoreClicked: () -> Unit,
-    onCustomerNumberClicked: () -> Unit,
     onSkipClicked: () -> Unit,
     onWhatsAppReceiptClicked: () -> Unit,
     onAiNoteClicked: () -> Unit,
     onPoliteReminderClicked: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
-    val context = LocalContext.current
-    val gestureManager = remember { GestureSettingsManager.getInstance(context) }
-    val soundMgr = remember { SoundEffectManager.getInstance(context) }
-
-    val latestOnPrev by rememberUpdatedState(onPrev)
-    val latestOnNext by rememberUpdatedState(onNext)
     val latestOnCashChanged by rememberUpdatedState(onCashChanged)
-
-    var totalDragX by remember(item.customer.id) { mutableFloatStateOf(0f) }
 
     val milkVal = item.currentMilkInput.toDoubleOrNull() ?: item.customer.defaultLiters
     val rateVal = item.applicableRate
@@ -155,6 +151,33 @@ fun DailyTaskRunnerCard(
     val remainingDueVal = if (netBalance > 0) netBalance else 0.0
     val advanceRemainingVal = if (netBalance < 0) CalculationEngine.round2(-netBalance) else 0.0
     val exactPayableAmt = (totalRequiredVal - existingAdvance).coerceAtLeast(0.0)
+
+    // Synchronous TextFieldValue state to prevent cursor jumping during async StateFlow updates
+    var milkFieldValue by remember(item.customer.id, selectedDate) {
+        mutableStateOf(TextFieldValue(item.currentMilkInput, TextRange(item.currentMilkInput.length)))
+    }
+    val recentMilkSent = remember(item.customer.id, selectedDate) { ArrayDeque<String>() }
+    LaunchedEffect(item.currentMilkInput, selectedDate) {
+        val idx = recentMilkSent.indexOf(item.currentMilkInput)
+        if (idx >= 0) {
+            repeat(idx + 1) { recentMilkSent.removeFirst() }
+        } else if (milkFieldValue.text != item.currentMilkInput) {
+            milkFieldValue = TextFieldValue(item.currentMilkInput, TextRange(item.currentMilkInput.length))
+        }
+    }
+
+    var cashFieldValue by remember(item.customer.id, selectedDate) {
+        mutableStateOf(TextFieldValue(item.currentCashInput, TextRange(item.currentCashInput.length)))
+    }
+    val recentCashSent = remember(item.customer.id, selectedDate) { ArrayDeque<String>() }
+    LaunchedEffect(item.currentCashInput, selectedDate) {
+        val idx = recentCashSent.indexOf(item.currentCashInput)
+        if (idx >= 0) {
+            repeat(idx + 1) { recentCashSent.removeFirst() }
+        } else if (cashFieldValue.text != item.currentCashInput) {
+            cashFieldValue = TextFieldValue(item.currentCashInput, TextRange(item.currentCashInput.length))
+        }
+    }
 
     val cardScrollState = rememberScrollState()
     LaunchedEffect(item.customer.id) {
@@ -169,36 +192,6 @@ fun DailyTaskRunnerCard(
                     onDoubleTap = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         latestOnCashChanged("%.0f".format(Locale.US, exactPayableAmt))
-                    }
-                )
-            }
-            .pointerInput(item.customer.id) {
-                detectHorizontalDragGestures(
-                    onDragStart = { totalDragX = 0f },
-                    onHorizontalDrag = { change, dragAmount ->
-                        totalDragX += dragAmount
-                        if (kotlin.math.abs(totalDragX) > 24f) {
-                            change.consume()
-                        }
-                    },
-                    onDragEnd = {
-                        if (!gestureManager.isMasterGestureEnabled) return@detectHorizontalDragGestures
-                        val threshold = gestureManager.sensitivityThresholdPx
-                        if (kotlin.math.abs(totalDragX) > threshold) {
-                            if (totalDragX < 0) {
-                                if (gestureManager.isSwipeLeftPrevEnabled) {
-                                    if (gestureManager.isGestureHapticEnabled) soundMgr.vibrate(30)
-                                    if (gestureManager.isGestureSoundEnabled) soundMgr.play(SoundEvent.NEXT_CUSTOMER)
-                                    latestOnNext()
-                                }
-                            } else {
-                                if (gestureManager.isSwipeRightNextEnabled) {
-                                    if (gestureManager.isGestureHapticEnabled) soundMgr.vibrate(30)
-                                    if (gestureManager.isGestureSoundEnabled) soundMgr.play(SoundEvent.PREV_CUSTOMER)
-                                    latestOnPrev()
-                                }
-                            }
-                        }
                     }
                 )
             }
@@ -249,19 +242,13 @@ fun DailyTaskRunnerCard(
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFFE0F2FE),
-                            border = BorderStroke(1.2.dp, Color(0xFF0284C7)),
-                            modifier = Modifier.clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCustomerNumberClicked()
-                            }
+                            border = BorderStroke(1.2.dp, Color(0xFF0284C7))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("ग्राहक ${currentIndex + 1} / $totalCount", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color(0xFF0369A1))
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Icon(Icons.Default.ExpandMore, contentDescription = "सूची", tint = Color(0xFF0369A1), modifier = Modifier.size(14.dp))
                             }
                         }
 
@@ -315,11 +302,7 @@ fun DailyTaskRunnerCard(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFDCFCE7))
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onCustomerNumberClicked()
-                            },
+                            .background(Color(0xFFDCFCE7)),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -395,15 +378,16 @@ fun DailyTaskRunnerCard(
                     }
                 }
 
-                // 2. CLEAN FULL-WIDTH 7-DAY WEEKLY TRACKER (MON/TUE... + Liters/Naaga + 7-Day Total Bar)
+                // 2. CLEAN FULL-WIDTH 7-DAY WEEKLY TRACKER (MON/TUE + Date + Liters/Naaga — Tap any day to open & edit in Runner!)
                 if (item.weeklyHistory.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(6.dp))
                     AdvancedWeeklyTrackerCard(
                         weeklyHistory = item.weeklyHistory,
+                        selectedDate = selectedDate,
                         summary = item.weeklySummary,
-                        onDayClicked = { liters ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onQuantityChanged("%.2f".format(Locale.US, liters))
+                        onDateSelected = { targetDate ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onTrackerDateSelected(targetDate)
                         }
                     )
                 }
@@ -674,8 +658,13 @@ fun DailyTaskRunnerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedTextField(
-                        value = item.currentMilkInput,
-                        onValueChange = onQuantityChanged,
+                        value = milkFieldValue,
+                        onValueChange = { newTfv ->
+                            milkFieldValue = newTfv
+                            if (recentMilkSent.size >= 10) recentMilkSent.removeFirst()
+                            recentMilkSent.addLast(newTfv.text)
+                            onQuantityChanged(newTfv.text)
+                        },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         prefix = { Text("🥛 ", fontSize = 15.sp) },
@@ -823,11 +812,11 @@ fun DailyTaskRunnerCard(
 
                 Spacer(modifier = Modifier.height(7.dp))
 
-                // 6. PURE CASH-FIRST ADDITIVE CONTROLS (No UPI clutter!)
+                // 6. PURE CASH-FIRST ADDITIVE CONTROLS (Unclipped Material 3 Input!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp),
+                        .height(58.dp),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -848,30 +837,76 @@ fun DailyTaskRunnerCard(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = item.currentCashInput,
-                        onValueChange = onCashChanged,
-                        placeholder = { Text("0", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = DaylightMuted.copy(alpha = 0.6f)) },
-                        label = { Text("💵 नकद (₹)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold) },
-                        singleLine = true,
-                        trailingIcon = {
-                            if (item.currentCashInput.isNotBlank()) {
-                                IconButton(onClick = { onCashChanged("") }, modifier = Modifier.size(22.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear Cash", tint = DaylightInk, modifier = Modifier.size(15.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White,
+                        border = BorderStroke(1.5.dp, if (cashFieldValue.text.isNotBlank()) DaylightEmerald else DaylightBorder),
+                        modifier = Modifier
+                            .weight(1.35f)
+                            .fillMaxHeight()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "💵 नकद (₹)",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DaylightMuted,
+                                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                BasicTextField(
+                                    value = cashFieldValue,
+                                    onValueChange = { newTfv ->
+                                        cashFieldValue = newTfv
+                                        if (recentCashSent.size >= 10) recentCashSent.removeFirst()
+                                        recentCashSent.addLast(newTfv.text)
+                                        onCashChanged(newTfv.text)
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    textStyle = TextStyle(
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.Black,
+                                        color = DaylightEmerald,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                    ),
+                                    cursorBrush = SolidColor(DaylightEmerald),
+                                    decorationBox = { innerTextField ->
+                                        Box(contentAlignment = Alignment.CenterStart) {
+                                            if (cashFieldValue.text.isEmpty()) {
+                                                Text(
+                                                    text = "0",
+                                                    fontSize = 19.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = DaylightMuted.copy(alpha = 0.45f)
+                                                )
+                                            }
+                                            innerTextField()
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (cashFieldValue.text.isNotBlank()) {
+                                IconButton(
+                                    onClick = {
+                                        cashFieldValue = TextFieldValue("")
+                                        recentCashSent.clear()
+                                        onCashChanged("")
+                                    },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear Cash", tint = DaylightInk, modifier = Modifier.size(16.dp))
                                 }
                             }
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Black, color = DaylightEmerald),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = DaylightEmerald,
-                            unfocusedBorderColor = DaylightBorder,
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color(0xFFF8FAFC)
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1.3f).fillMaxHeight()
-                    )
+                        }
+                    }
 
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -1077,8 +1112,9 @@ fun DailyTaskRunnerCard(
 @Composable
 fun AdvancedWeeklyTrackerCard(
     weeklyHistory: List<DayHistoryPoint>,
+    selectedDate: String,
     summary: WeeklyCustomerSummary?,
-    onDayClicked: (Double) -> Unit
+    onDateSelected: (String) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1093,8 +1129,8 @@ fun AdvancedWeeklyTrackerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "📅 7-DAY TRACKER",
-                    fontSize = 10.sp,
+                    text = "📅 7-DAY TRACKER (तारीख़ पर टैप करें)",
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Black,
                     color = DaylightInk
                 )
@@ -1106,7 +1142,7 @@ fun AdvancedWeeklyTrackerCard(
                             summary.avgLiters,
                             summary.nagaCount
                         ),
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF1E3A8A)
                     )
@@ -1120,12 +1156,18 @@ fun AdvancedWeeklyTrackerCard(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 weeklyHistory.forEach { day ->
+                    val isSelectedDay = day.date == selectedDate
+                    val shortDate = CalculationEngine.formatDateDisplay(day.date)
+                        .substringBeforeLast(" ") // e.g., "13 Dec"
                     val bg = when {
+                        isSelectedDay && day.isNaga -> Color(0xFFFECACA)
+                        isSelectedDay -> Color(0xFFBBF7D0)
                         day.isNaga -> Color(0xFFFEE2E2)
                         day.hasRecord && day.liters > 0 -> Color(0xFFDCFCE7)
                         else -> Color.White
                     }
                     val border = when {
+                        isSelectedDay -> Color(0xFF0284C7)
                         day.isNaga -> Color(0xFFEF4444)
                         day.hasRecord && day.liters > 0 -> DaylightEmerald
                         else -> Color(0xFFCBD5E1)
@@ -1136,32 +1178,46 @@ fun AdvancedWeeklyTrackerCard(
                         else -> DaylightMuted
                     }
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = bg,
-                        border = BorderStroke(1.dp, border),
+                        border = BorderStroke(if (isSelectedDay) 2.dp else 1.dp, border),
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
-                            .clickable(enabled = day.hasRecord && day.liters > 0 && !day.isNaga) {
-                                onDayClicked(day.liters)
+                            .height(66.dp)
+                            .clickable {
+                                onDateSelected(day.date)
                             }
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp)
+                            verticalArrangement = Arrangement.SpaceEvenly,
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = day.dayLabel,
                                 fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = DaylightMuted
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                color = if (isSelectedDay) Color(0xFF0369A1) else DaylightMuted,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1
+                            )
+                            Text(
+                                text = shortDate,
+                                fontSize = 8.5.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isSelectedDay) Color(0xFF0369A1) else DaylightMuted.copy(alpha = 0.85f),
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                                maxLines = 1
                             )
                             Text(
                                 text = if (day.isNaga) "✕" else if (day.hasRecord) "%.1f".format(Locale.US, day.liters).removeSuffix(".0") + "L" else "—",
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = FontWeight.Black,
                                 color = txtColor,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                                 maxLines = 1
                             )
                         }

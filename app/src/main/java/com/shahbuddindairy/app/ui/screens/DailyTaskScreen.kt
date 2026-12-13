@@ -8,6 +8,12 @@ import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -46,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -53,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -60,8 +70,11 @@ import com.shahbuddindairy.app.ai.DairyAiMunshiCommand
 import com.shahbuddindairy.app.ai.DairyAiService
 import com.shahbuddindairy.app.ai.RunnerVoiceAction
 import com.shahbuddindairy.app.ai.VoiceFeedbackManager
+import com.shahbuddindairy.app.audio.SoundEffectManager
+import com.shahbuddindairy.app.audio.SoundEvent
 import com.shahbuddindairy.app.data.model.CustomerEntity
 import com.shahbuddindairy.app.domain.CalculationEngine
+import com.shahbuddindairy.app.gesture.GestureSettingsManager
 import com.shahbuddindairy.app.notification.DailyTaskNotificationManager
 import com.shahbuddindairy.app.ui.components.EmptyState
 import com.shahbuddindairy.app.ui.screens.runner.AdjustAdvanceDialog
@@ -71,21 +84,18 @@ import com.shahbuddindairy.app.ui.screens.runner.CashCustomerDialog
 import com.shahbuddindairy.app.ui.screens.runner.CustomerNotesDialog
 import com.shahbuddindairy.app.ui.screens.runner.DailyClosingSummaryDialog
 import com.shahbuddindairy.app.ui.screens.runner.DailyTaskRunnerCard
-import com.shahbuddindairy.app.ui.screens.runner.DairyCalculatorDialog
 import com.shahbuddindairy.app.ui.screens.runner.EditCustomerMasterDialog
 import com.shahbuddindairy.app.ui.screens.runner.FaceToFaceReminderDialog
 import com.shahbuddindairy.app.ui.screens.runner.NagaReasonDialog
 import com.shahbuddindairy.app.ui.screens.runner.OverrideBillDialog
 import com.shahbuddindairy.app.ui.screens.runner.PbsManagerDialog
 import com.shahbuddindairy.app.ui.screens.runner.QuickDuePaymentDialog
-import com.shahbuddindairy.app.ui.screens.runner.QuickJumpKeypadDialog
 import com.shahbuddindairy.app.ui.screens.runner.ReconcileDueDialog
-import com.shahbuddindairy.app.ui.screens.runner.Runner2DFastScrubber
-import com.shahbuddindairy.app.ui.screens.runner.RunnerCompactListView
+import com.shahbuddindairy.app.ui.screens.runner.Runner3DWheelScrubber
 import com.shahbuddindairy.app.ui.screens.runner.RunnerFilterAndVoiceBar
 import com.shahbuddindairy.app.ui.screens.runner.RunnerGuidelineDialog
 import com.shahbuddindairy.app.ui.screens.runner.RunnerInventoryAndForecastStrip
-import com.shahbuddindairy.app.ui.screens.runner.RunnerLeftCustomerDrawer
+import com.shahbuddindairy.app.ui.screens.runner.RunnerMonthCalendarDialog
 import com.shahbuddindairy.app.ui.screens.runner.RunnerMoreMenuDialog
 import com.shahbuddindairy.app.ui.screens.runner.RunnerReceiptShareDialog
 import com.shahbuddindairy.app.ui.screens.runner.RunnerScrubberHudCard
@@ -97,7 +107,9 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.absoluteValue
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DailyTaskScreen(
     viewModel: DailyTaskViewModel,
@@ -130,10 +142,9 @@ fun DailyTaskScreen(
     }
 
     var activeCustomerId by remember { mutableStateOf<Long?>(null) }
-    var isCompactListMode by remember { mutableStateOf(false) }
     var showSearchBar by remember { mutableStateOf(false) }
     var showCashCustomerDialog by remember { mutableStateOf(false) }
-    var showCalculatorDialog by remember { mutableStateOf(false) }
+    var showDateCalendarDialog by remember { mutableStateOf(false) }
     var customerForNotes by remember { mutableStateOf<Pair<Long, String>?>(null) }
     var showInventoryDialog by remember { mutableStateOf(false) }
     var showDailyClosingDialog by remember { mutableStateOf(false) }
@@ -159,8 +170,6 @@ fun DailyTaskScreen(
     var aiCustomerCleanCustomer by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
     var faceToFaceReminderCustomer by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
 
-    var showSideTray by remember { mutableStateOf(false) }
-    var showQuickJumpDialog by remember { mutableStateOf(false) }
     var showGuidelineDialog by remember { mutableStateOf(false) }
     var showNagaReasonCustomer by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
     var scrubbingCustomerItem by remember { mutableStateOf<DailyCustomerCardItem?>(null) }
@@ -342,17 +351,14 @@ fun DailyTaskScreen(
         RunnerTopHeader(
             selectedDate = uiState.selectedDate,
             currentTimeStr = currentTimeStr,
-            isCompactListMode = isCompactListMode,
             onNavigateBack = onNavigateBack,
             onPrevDay = { viewModel.onPreviousDay() },
             onNextDay = { viewModel.onNextDay() },
+            onOpenDateCalendar = { showDateCalendarDialog = true },
+            onJumpToToday = { viewModel.onDateSelected(CalculationEngine.todayStr()) },
             onOpenAiMunshi = { showAiMunshiDialog = true },
-            onOpenQuickJump = { showQuickJumpDialog = true },
-            onOpenSideTray = { showSideTray = true },
             onOpenCashCustomer = { showCashCustomerDialog = true },
-            onOpenCalculator = { showCalculatorDialog = true },
-            onOpenGuideline = { showGuidelineDialog = true },
-            onToggleListMode = { isCompactListMode = !isCompactListMode }
+            onOpenGuideline = { showGuidelineDialog = true }
         )
 
         RunnerInventoryAndForecastStrip(
@@ -402,45 +408,36 @@ fun DailyTaskScreen(
                 title = "कोई ग्राहक नहीं मिला",
                 message = "फ़िल्टर या खोज बदलें — आज के लिए कोई मेल खाता ग्राहक नहीं है।"
             )
-        } else if (isCompactListMode) {
-            RunnerCompactListView(
-                cards = cards,
-                activeCustomerId = currentItem?.customer?.id,
-                onSelectCard = { cId ->
-                    activeCustomerId = cId
-                    viewModel.setActiveRunnerCustomerId(cId)
-                    isCompactListMode = false
-                },
-                onQuickDeliver = { item ->
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    val milkLiters = item.currentMilkInput.toDoubleOrNull() ?: item.customer.defaultLiters
-                    val billAmt = CalculationEngine.round2(milkLiters * item.applicableRate)
-                    deliveredAnimCustomer = item.customer.name
-                    voiceManager.speakDelivery(item.customer.name, milkLiters, billAmt)
-                    viewModel.confirmAndSaveTransaction(item)
-                },
-                onQuickNaga = { item ->
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    showNagaReasonCustomer = item
-                },
-                onQuickUndo = { item ->
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    viewModel.undoLastDeliveryAction(item.customer.id)
-                },
-                onAdjustMilkDelta = { item, delta ->
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    val curLiters = item.currentMilkInput.toDoubleOrNull() ?: item.customer.defaultLiters
-                    viewModel.adjustMilkDelta(item.customer.id, curLiters, delta)
-                },
-                onEditCustomer = { item -> editingMasterCustomer = item.customer },
-                onCall = { item ->
-                    if (item.customer.phone.isNotBlank()) {
-                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${item.customer.phone}")))
-                    }
-                },
-                modifier = Modifier.weight(1f)
-            )
         } else if (currentItem != null) {
+            val pagerState = rememberPagerState(
+                initialPage = currentIndex.coerceIn(0, (cards.size - 1).coerceAtLeast(0)),
+                pageCount = { cards.size }
+            )
+
+            // Sync pager -> activeCustomerId when user swipes
+            LaunchedEffect(pagerState.settledPage, cards) {
+                val settledIdx = pagerState.settledPage
+                if (settledIdx in cards.indices) {
+                    val settledId = cards[settledIdx].customer.id
+                    if (activeCustomerId != settledId) {
+                        activeCustomerId = settledId
+                        viewModel.setActiveRunnerCustomerId(settledId)
+                    }
+                }
+            }
+
+            // Sync activeCustomerId -> pager when changed via Next/Prev/Scrubber/AutoNext
+            LaunchedEffect(currentIndex, cards.size) {
+                if (cards.isNotEmpty() && currentIndex in cards.indices && pagerState.currentPage != currentIndex) {
+                    val distance = kotlin.math.abs(pagerState.currentPage - currentIndex)
+                    if (distance <= 2) {
+                        pagerState.animateScrollToPage(currentIndex)
+                    } else {
+                        pagerState.scrollToPage(currentIndex)
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -451,121 +448,135 @@ fun DailyTaskScreen(
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    DailyTaskRunnerCard(
-                        item = currentItem,
-                        currentIndex = currentIndex,
-                        totalCount = cards.size,
-                        onPrev = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (currentIndex > 0) {
-                                val prevId = cards[currentIndex - 1].customer.id
-                                activeCustomerId = prevId
-                                viewModel.setActiveRunnerCustomerId(prevId)
-                            }
-                        },
-                        onNext = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val nextId = viewModel.findSmartNextCustomerId(currentItem.customer.id, cards, skipCompleted = false)
-                            if (nextId != null) {
-                                activeCustomerId = nextId
-                                viewModel.setActiveRunnerCustomerId(nextId)
-                            }
-                        },
-                        onQuantityChanged = { q -> viewModel.onQuantityChanged(currentItem.customer.id, q) },
-                        onCashChanged = { c -> viewModel.onCashChanged(currentItem.customer.id, c) },
-                        onAddCashDelta = { curCash, delta -> viewModel.addCashDelta(currentItem.customer.id, curCash, delta) },
-                        onUseSuggestedMilk = { suggestedLiters ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.useSuggestedMilk(currentItem.customer.id, suggestedLiters)
-                        },
-                        onSaveClicked = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            deliveredAnimCustomer = currentItem.customer.name
-                            val milkLiters = currentItem.currentMilkInput.toDoubleOrNull() ?: currentItem.customer.defaultLiters
-                            val billAmt = CalculationEngine.round2(milkLiters * currentItem.applicableRate)
-                            voiceManager.speakDelivery(currentItem.customer.name, milkLiters, billAmt)
-                            viewModel.confirmAndSaveTransaction(currentItem) {
-                                advanceAfterAction(currentItem.customer.id, skipCompleted = true)
-                            }
-                        },
-                        onRateSelected = { r ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            viewModel.updateCustomerRate(currentItem.customer.id, r)
-                        },
-                        onCustomRateClicked = { customRateDialogCustomer = currentItem },
-                        onNagaClicked = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            if (currentItem.isNaga) {
-                                viewModel.undoLastDeliveryAction(currentItem.customer.id)
-                            } else {
-                                showNagaReasonCustomer = currentItem
-                            }
-                        },
-                        onSkipClicked = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            voiceManager.speakSkip(currentItem.customer.name)
-                            viewModel.skipCustomerForLater(currentItem.customer.id)
-                            advanceAfterAction(currentItem.customer.id, skipCompleted = false)
-                        },
-                        onCustomerNumberClicked = { showQuickJumpDialog = true },
-                        onWhatsAppReceiptClicked = {
-                            val lit = currentItem.currentMilkInput.toDoubleOrNull() ?: currentItem.customer.defaultLiters
-                            val rate = currentItem.applicableRate
-                            val bill = CalculationEngine.round2(lit * rate)
-                            val cash = currentItem.currentCashInput.toDoubleOrNull() ?: 0.0
-                            val pbs = if (currentItem.prevDue > 0) currentItem.prevDue else 0.0
-                            val adv = if (currentItem.prevDue < 0) -currentItem.prevDue else 0.0
-                            val netDue = CalculationEngine.round2((bill + pbs) - (cash + adv))
-                            WhatsAppReportManager.sendDeliveryReceipt(
-                                context = context,
-                                customerPhone = currentItem.customer.phone,
-                                customerName = currentItem.customer.name,
-                                dateStr = CalculationEngine.formatDateDisplay(uiState.selectedDate),
-                                liters = lit,
-                                milkType = currentItem.customer.milkType,
-                                rate = rate,
-                                todayBill = bill,
-                                cashPaid = cash,
-                                totalRemainingDue = netDue,
-                                onlinePaid = 0.0
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondBoundsPageCount = 1,
+                        key = { idx -> cards.getOrNull(idx)?.customer?.id ?: idx },
+                        modifier = Modifier.fillMaxSize()
+                    ) { pageIndex ->
+                        val pageItem = cards.getOrNull(pageIndex) ?: return@HorizontalPager
+                        DailyTaskRunnerCard(
+                            item = pageItem,
+                            selectedDate = uiState.selectedDate,
+                            currentIndex = pageIndex,
+                            totalCount = cards.size,
+                                onPrev = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (pageIndex > 0) {
+                                        val prevId = cards[pageIndex - 1].customer.id
+                                        activeCustomerId = prevId
+                                        viewModel.setActiveRunnerCustomerId(prevId)
+                                    }
+                                },
+                                onNext = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    val nextId = viewModel.findSmartNextCustomerId(pageItem.customer.id, cards, skipCompleted = false)
+                                    if (nextId != null) {
+                                        activeCustomerId = nextId
+                                        viewModel.setActiveRunnerCustomerId(nextId)
+                                    }
+                                },
+                                onTrackerDateSelected = { targetDate ->
+                                    viewModel.onDateSelected(targetDate)
+                                },
+                                onQuantityChanged = { q -> viewModel.onQuantityChanged(pageItem.customer.id, q) },
+                                onCashChanged = { c -> viewModel.onCashChanged(pageItem.customer.id, c) },
+                                onAddCashDelta = { curCash, delta -> viewModel.addCashDelta(pageItem.customer.id, curCash, delta) },
+                                onUseSuggestedMilk = { suggestedLiters ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.useSuggestedMilk(pageItem.customer.id, suggestedLiters)
+                                },
+                                onSaveClicked = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    deliveredAnimCustomer = pageItem.customer.name
+                                    val milkLiters = pageItem.currentMilkInput.toDoubleOrNull() ?: pageItem.customer.defaultLiters
+                                    val billAmt = CalculationEngine.round2(milkLiters * pageItem.applicableRate)
+                                    voiceManager.speakDelivery(pageItem.customer.name, milkLiters, billAmt)
+                                    viewModel.confirmAndSaveTransaction(pageItem) {
+                                        advanceAfterAction(pageItem.customer.id, skipCompleted = true)
+                                    }
+                                },
+                                onRateSelected = { r ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.updateCustomerRate(pageItem.customer.id, r)
+                                },
+                                onCustomRateClicked = { customRateDialogCustomer = pageItem },
+                                onNagaClicked = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    if (pageItem.isNaga) {
+                                        viewModel.undoLastDeliveryAction(pageItem.customer.id)
+                                    } else {
+                                        showNagaReasonCustomer = pageItem
+                                    }
+                                },
+                                onSkipClicked = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    voiceManager.speakSkip(pageItem.customer.name)
+                                    viewModel.skipCustomerForLater(pageItem.customer.id)
+                                    advanceAfterAction(pageItem.customer.id, skipCompleted = false)
+                                },
+                                onWhatsAppReceiptClicked = {
+                                    val lit = pageItem.currentMilkInput.toDoubleOrNull() ?: pageItem.customer.defaultLiters
+                                    val rate = pageItem.applicableRate
+                                    val bill = CalculationEngine.round2(lit * rate)
+                                    val cash = pageItem.currentCashInput.toDoubleOrNull() ?: 0.0
+                                    val pbs = if (pageItem.prevDue > 0) pageItem.prevDue else 0.0
+                                    val adv = if (pageItem.prevDue < 0) -pageItem.prevDue else 0.0
+                                    val netDue = CalculationEngine.round2((bill + pbs) - (cash + adv))
+                                    WhatsAppReportManager.sendDeliveryReceipt(
+                                        context = context,
+                                        customerPhone = pageItem.customer.phone,
+                                        customerName = pageItem.customer.name,
+                                        dateStr = CalculationEngine.formatDateDisplay(uiState.selectedDate),
+                                        liters = lit,
+                                        milkType = pageItem.customer.milkType,
+                                        rate = rate,
+                                        todayBill = bill,
+                                        cashPaid = cash,
+                                        totalRemainingDue = netDue,
+                                        onlinePaid = 0.0
+                                    )
+                                },
+                                onAlternateClicked = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.markAlternate(pageItem) {
+                                        advanceAfterAction(pageItem.customer.id, skipCompleted = true)
+                                    }
+                                },
+                                onUndoClicked = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    viewModel.undoLastDeliveryAction(pageItem.customer.id)
+                                },
+                                onKhataClicked = { onNavigateToCustomerKhata(pageItem.customer.id) },
+                                onPbsEditClicked = { pbsManagerCustomer = pageItem },
+                                onCallClicked = {
+                                    if (pageItem.customer.phone.isNotBlank()) {
+                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${pageItem.customer.phone}")))
+                                    }
+                                },
+                                onNotesClicked = { customerForNotes = Pair(pageItem.customer.id, pageItem.customer.name) },
+                                onQuickDuePaymentClicked = { quickDuePaymentCustomer = pageItem },
+                                onEditCustomerClicked = { cust -> editingMasterCustomer = cust },
+                                onBillEditClicked = { overridingBillCustomer = pageItem },
+                                onDueEditClicked = { editingDueCustomer = pageItem },
+                                onAdvanceEditClicked = { editingAdvanceCustomer = pageItem },
+                                onMoreClicked = { runnerMoreCustomerItem = pageItem },
+                                onAiNoteClicked = { aiDeliveryNoteCustomer = pageItem },
+                                onPoliteReminderClicked = { faceToFaceReminderCustomer = pageItem }
                             )
-                        },
-                        onAlternateClicked = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.markAlternate(currentItem) {
-                                advanceAfterAction(currentItem.customer.id, skipCompleted = true)
-                            }
-                        },
-                        onUndoClicked = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.undoLastDeliveryAction(currentItem.customer.id)
-                        },
-                        onKhataClicked = { onNavigateToCustomerKhata(currentItem.customer.id) },
-                        onPbsEditClicked = { pbsManagerCustomer = currentItem },
-                        onCallClicked = {
-                            if (currentItem.customer.phone.isNotBlank()) {
-                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${currentItem.customer.phone}")))
-                            }
-                        },
-                        onNotesClicked = { customerForNotes = Pair(currentItem.customer.id, currentItem.customer.name) },
-                        onQuickDuePaymentClicked = { quickDuePaymentCustomer = currentItem },
-                        onEditCustomerClicked = { cust -> editingMasterCustomer = cust },
-                        onBillEditClicked = { overridingBillCustomer = currentItem },
-                        onDueEditClicked = { editingDueCustomer = currentItem },
-                        onAdvanceEditClicked = { editingAdvanceCustomer = currentItem },
-                        onMoreClicked = { runnerMoreCustomerItem = currentItem },
-                        onAiNoteClicked = { aiDeliveryNoteCustomer = currentItem },
-                        onPoliteReminderClicked = { faceToFaceReminderCustomer = currentItem }
-                    )
+                    }
 
-                    if (deliveredAnimCustomer != null) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = deliveredAnimCustomer != null,
+                        enter = scaleIn(initialScale = 0.8f) + fadeIn(),
+                        exit = scaleOut(targetScale = 0.9f) + fadeOut(),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = Color(0xFF15803D),
                             shadowElevation = 12.dp,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .padding(24.dp)
+                            modifier = Modifier.padding(24.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
@@ -582,7 +593,7 @@ fun DailyTaskScreen(
                     }
                 }
 
-                Runner2DFastScrubber(
+                Runner3DWheelScrubber(
                     cards = cards,
                     currentItemId = currentItem.customer.id,
                     onSelectCustomer = { cId ->
@@ -814,39 +825,22 @@ fun DailyTaskScreen(
         )
     }
 
-    if (showCalculatorDialog) {
-        DairyCalculatorDialog(onDismiss = { showCalculatorDialog = false })
+    if (showDateCalendarDialog) {
+        RunnerMonthCalendarDialog(
+            selectedDate = uiState.selectedDate,
+            onDateSelected = { newDate ->
+                viewModel.onDateSelected(newDate)
+            },
+            onDismiss = { showDateCalendarDialog = false }
+        )
     }
 
     customerForNotes?.let { (cId, cName) ->
         CustomerNotesDialog(customerId = cId, customerName = cName, viewModel = viewModel, onDismiss = { customerForNotes = null })
     }
 
-    if (showSideTray) {
-        RunnerLeftCustomerDrawer(
-            cards = cards,
-            currentItemId = currentItem?.customer?.id,
-            onSelectCustomer = { cId ->
-                activeCustomerId = cId
-                viewModel.setActiveRunnerCustomerId(cId)
-            },
-            onClose = { showSideTray = false }
-        )
-    }
-
     if (showGuidelineDialog) {
         RunnerGuidelineDialog(onDismiss = { showGuidelineDialog = false })
-    }
-
-    if (showQuickJumpDialog) {
-        QuickJumpKeypadDialog(
-            cards = cards,
-            onSelectCustomer = { cId ->
-                activeCustomerId = cId
-                viewModel.setActiveRunnerCustomerId(cId)
-            },
-            onDismiss = { showQuickJumpDialog = false }
-        )
     }
 
     if (showInventoryDialog) {

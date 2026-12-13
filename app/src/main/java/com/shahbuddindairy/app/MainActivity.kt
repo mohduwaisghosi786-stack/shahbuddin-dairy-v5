@@ -143,7 +143,6 @@ fun MainAppNavHost() {
         listOf(
             BottomNavItem(Screen.Dashboard.route, "Dashboard", Icons.Default.Dashboard),
             BottomNavItem(Screen.DailyTask.route, "Runner", Icons.Default.Today),
-            BottomNavItem(Screen.MilkSale.route, "Milk Sale", Icons.Default.LocalDrink),
             BottomNavItem(Screen.Reports.route, "Daily Report", Icons.Default.Assessment),
             BottomNavItem(Screen.Notes.route, "Notes", Icons.Default.Description),
             BottomNavItem(Screen.Customers.route, "Customer Khata", Icons.Default.People),

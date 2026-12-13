@@ -20,19 +20,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.ElectricBolt
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -67,190 +66,210 @@ private val TopEmerald = Color(0xFF15803D)
 fun RunnerTopHeader(
     selectedDate: String,
     currentTimeStr: String,
-    isCompactListMode: Boolean,
     onNavigateBack: () -> Unit,
     onPrevDay: () -> Unit,
     onNextDay: () -> Unit,
+    onOpenDateCalendar: () -> Unit,
+    onJumpToToday: () -> Unit,
     onOpenAiMunshi: () -> Unit,
-    onOpenQuickJump: () -> Unit,
-    onOpenSideTray: () -> Unit,
     onOpenCashCustomer: () -> Unit,
-    onOpenCalculator: () -> Unit,
-    onOpenGuideline: () -> Unit,
-    onToggleListMode: () -> Unit
+    onOpenGuideline: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
+    val isToday = selectedDate == CalculationEngine.todayStr()
 
     Surface(
         color = Color.White,
         border = BorderStroke(1.2.dp, TopBorder),
+        shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
+            // Top Row: Back + Title + Offline AI Badge + "+ नकद" + Help
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = Modifier.weight(1f, fill = false)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onNavigateBack()
-                    },
-                    modifier = Modifier.size(34.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "वापस (Back)",
-                        tint = TopInk,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "रनर मोड",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = TopInk
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onNavigateBack()
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "वापस (Back)",
+                            tint = TopInk,
+                            modifier = Modifier.size(22.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        // 100% In-House Offline AI Badge
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFDCFCE7),
-                            border = BorderStroke(1.dp, TopEmerald),
-                            modifier = Modifier.clickable { onOpenAiMunshi() }
+                    }
+                    Text(
+                        text = "रनर मोड",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Black,
+                        color = TopInk
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    // 100% In-House Offline AI Badge
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFFDCFCE7),
+                        border = BorderStroke(1.dp, TopEmerald),
+                        modifier = Modifier.clickable { onOpenAiMunshi() }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(TopEmerald))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("ऑफ़लाइन AI", fontSize = 9.sp, fontWeight = FontWeight.Black, color = TopEmerald)
-                            }
+                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(TopEmerald))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("ऑफ़लाइन AI", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = TopEmerald)
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onPrevDay()
-                            },
-                            modifier = Modifier.size(18.dp)
-                        ) {
-                            Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Day", tint = TopEmerald, modifier = Modifier.size(15.dp))
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = TopEmerald,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenCashCustomer()
                         }
-                        Text(
-                            text = "${CalculationEngine.formatDateDisplay(selectedDate)} • $currentTimeStr",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = TopMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onNextDay()
-                            },
-                            modifier = Modifier.size(18.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.ChevronRight, contentDescription = "Next Day", tint = TopEmerald, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("नकद", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
                         }
+                    }
+
+                    IconButton(onClick = onOpenGuideline, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "Guide", tint = TopMuted, modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
+            Spacer(modifier = Modifier.height(5.dp))
+
+            // Prominent Date Switcher Bar (Large, clear, opens Month Calendar on tap!)
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isCompactListMode) TopEmerald else Color(0xFFF1F5F9),
-                    border = BorderStroke(1.2.dp, if (isCompactListMode) TopEmerald else TopBorder),
-                    modifier = Modifier.clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleListMode()
+                    shape = RoundedCornerShape(9.dp),
+                    color = Color(0xFFF1F5F9),
+                    border = BorderStroke(1.dp, TopBorder),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onPrevDay()
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = "पिछला दिन", tint = TopInk, modifier = Modifier.size(20.dp))
                     }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isToday) Color(0xFFF8FAFC) else Color(0xFFFEF3C7),
+                    border = BorderStroke(1.3.dp, if (isToday) TopEmerald else Color(0xFFD97706)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenDateCalendar()
+                        }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = if (isCompactListMode) Icons.Default.ViewAgenda else Icons.AutoMirrored.Filled.FormatListBulleted,
-                            contentDescription = "View Switch",
-                            tint = if (isCompactListMode) Color.White else TopInk,
-                            modifier = Modifier.size(13.dp)
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "कैलेंडर खोलें",
+                            tint = if (isToday) TopEmerald else Color(0xFFB45309),
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isCompactListMode) "कार्ड" else "लिस्ट",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Black,
-                            color = if (isCompactListMode) Color.White else TopInk
+                            text = "${CalculationEngine.formatDateDisplay(selectedDate)} • $currentTimeStr",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isToday) TopInk else Color(0xFF78350F),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (isToday) TopEmerald else Color(0xFFB45309),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFFDCFCE7),
-                    border = BorderStroke(1.2.dp, TopEmerald),
-                    modifier = Modifier.clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenQuickJump()
-                    }
-                ) {
-                    Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Dialpad, contentDescription = null, tint = TopEmerald, modifier = Modifier.size(13.dp))
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text("जंप", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = TopEmerald)
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(9.dp),
                     color = Color(0xFFF1F5F9),
-                    border = BorderStroke(1.2.dp, TopBorder),
-                    modifier = Modifier.clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenSideTray()
-                    }
+                    border = BorderStroke(1.dp, TopBorder),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onNextDay()
+                        }
                 ) {
-                    Box(modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)) {
-                        Text("सूची", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = TopInk)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.ChevronRight, contentDescription = "अगला दिन", tint = TopInk, modifier = Modifier.size(20.dp))
                     }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = TopEmerald,
-                    modifier = Modifier.clickable {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenCashCustomer()
+                if (!isToday) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = TopEmerald,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onJumpToToday()
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Today, contentDescription = "आज", tint = Color.White, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("आज", fontSize = 11.5.sp, fontWeight = FontWeight.Black, color = Color.White)
+                        }
                     }
-                ) {
-                    Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                        Text("नकद", fontSize = 10.5.sp, fontWeight = FontWeight.Black, color = Color.White)
-                    }
-                }
-
-                IconButton(onClick = onOpenCalculator, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Default.Calculate, contentDescription = "Calculator", tint = TopInk, modifier = Modifier.size(16.dp))
-                }
-                IconButton(onClick = onOpenGuideline, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "Guide", tint = TopMuted, modifier = Modifier.size(16.dp))
                 }
             }
         }

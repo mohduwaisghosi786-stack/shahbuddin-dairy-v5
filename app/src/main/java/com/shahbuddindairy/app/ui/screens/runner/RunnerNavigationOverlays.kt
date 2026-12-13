@@ -1,6 +1,8 @@
 package com.shahbuddindairy.app.ui.screens.runner
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -46,16 +49,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.shahbuddindairy.app.ui.screens.DailyCustomerCardItem
+import kotlin.math.abs
 
 private val OverlayInk = Color(0xFF0F172A)
 private val OverlayMuted = Color(0xFF334155)
@@ -64,7 +71,7 @@ private val OverlayEmerald = Color(0xFF15803D)
 private val OverlayCrimson = Color(0xFFB91C1C)
 
 @Composable
-fun Runner2DFastScrubber(
+fun Runner3DWheelScrubber(
     cards: List<DailyCustomerCardItem>,
     currentItemId: Long?,
     onSelectCustomer: (Long) -> Unit,
@@ -77,15 +84,16 @@ fun Runner2DFastScrubber(
     val latestCards by rememberUpdatedState(cards)
     val latestOnSelect by rememberUpdatedState(onSelectCustomer)
     val latestOnScrub by rememberUpdatedState(onScrubbingCustomerChanged)
+    var isDragging by remember { mutableStateOf(false) }
 
     Surface(
         color = Color.White,
-        shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
-        border = BorderStroke(1.5.dp, OverlayBorder),
-        shadowElevation = 4.dp,
+        shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
+        border = BorderStroke(1.2.dp, if (isDragging) OverlayEmerald else OverlayBorder),
+        shadowElevation = if (isDragging) 6.dp else 2.dp,
         modifier = modifier
             .fillMaxHeight()
-            .width(28.dp)
+            .width(32.dp)
             .padding(vertical = 4.dp)
             .onGloballyPositioned { layoutCoordinates ->
                 scrubberHeightPx = layoutCoordinates.size.height.toFloat().coerceAtLeast(1f)
@@ -96,11 +104,10 @@ fun Runner2DFastScrubber(
                     val activeCards = latestCards
                     if (activeCards.isEmpty()) return@awaitEachGesture
 
+                    isDragging = true
                     val initialFraction = (down.position.y / scrubberHeightPx).coerceIn(0f, 0.999f)
                     val initialIdx = (initialFraction * activeCards.size).toInt().coerceIn(0, activeCards.size - 1)
-                    val initialCard = activeCards[initialIdx]
-                    latestOnSelect(initialCard.customer.id)
-                    latestOnScrub(initialCard)
+                    latestOnScrub(activeCards[initialIdx])
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
 
                     var lastIdx = initialIdx
@@ -115,14 +122,17 @@ fun Runner2DFastScrubber(
                         val targetIdx = (fraction * curCards.size).toInt().coerceIn(0, curCards.size - 1)
                         if (targetIdx != lastIdx) {
                             lastIdx = targetIdx
-                            val targetCard = curCards[targetIdx]
-                            latestOnSelect(targetCard.customer.id)
-                            latestOnScrub(targetCard)
+                            latestOnScrub(curCards[targetIdx])
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         }
                         change.consume()
                     }
+                    isDragging = false
                     latestOnScrub(null)
+                    val finalCards = latestCards
+                    if (lastIdx in finalCards.indices) {
+                        latestOnSelect(finalCards[lastIdx].customer.id)
+                    }
                 }
             }
     ) {
@@ -131,13 +141,13 @@ fun Runner2DFastScrubber(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            val step = if (cards.size > 14) (cards.size / 10).coerceAtLeast(1) else 1
+            val step = if (cards.size > 14) (cards.size / 11).coerceAtLeast(1) else 1
             for (i in 0 until cards.size step step) {
                 val card = cards[i]
                 val isCurrent = card.customer.id == currentItemId
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(
                             when {
@@ -151,7 +161,7 @@ fun Runner2DFastScrubber(
                 ) {
                     Text(
                         text = "${i + 1}",
-                        fontSize = 9.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Black,
                         color = if (isCurrent) Color.White else OverlayInk
                     )
